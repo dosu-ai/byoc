@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and fill it in from Dosu's kickoff (H1) and your
+# preflight's report (H2). Nothing here is secret.
+
+project_id           = "acme-adx"
+region               = "us-central1"
+dosu_service_account = "…@….iam.gserviceaccount.com" # H1
+binauthz_attestors   = ["projects/…/attestors/…"]     # H1
+invoker_access       = "check_off"                    # H2: Invoker access
+
+# Optional:
+# create_kms_key                = true
+# kms_key_id                    = "projects/…/locations/us-central1/keyRings/…/cryptoKeys/…"
+# shared_vpc_subnets            = [{ project = "acme-net-host", region = "us-central1", name = "adx" }]
+# require_binauthz_on_cloud_run = false

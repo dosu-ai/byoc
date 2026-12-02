@@ -1,0 +1,88 @@
+# adx-gke-customer
+
+Everything you apply for ADX on GKE, in one apply, with your own admin
+credentials on the project and cluster-admin on the cluster:
+
+- [adx-gcp-bootstrap](../adx-gcp-bootstrap) with `runtime = "gke"` makes
+  `adx-manager` (the service account Dosu acts as) and lets it read the
+  cluster's address. It also makes the workloads' accounts and their
+  Workload Identity bindings, `adx-secrets` for the External Secrets
+  Operator, the grant that lets Dosu write the license key (and read none),
+  the bucket for Dosu's state, and, by default, the project's Binary
+  Authorization policy. Its README says exactly what Dosu may and may not do.
+- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes ADX's
+  namespace and ServiceAccounts and `adx-manager`'s Role, in that namespace
+  only. It also makes the admission policies and the SecretStore.
+
+The second takes the first's `gke` output, so you pass nothing between them.
+To apply them separately, because the project's and the cluster's admins
+are different teams, use the two modules directly: each one's README shows
+how.
+
+The cluster must exist first, in this project, with Workload Identity
+Federation for GKE and the Gateway API: the plan reads it and stops, saying
+what to change, if not.
+
+```hcl
+provider "google" {
+  project = "acme-adx"
+}
+provider "google-beta" {
+  project = "acme-adx"
+}
+
+# As you, with cluster-admin, through the cluster's DNS endpoint.
+data "google_client_config" "this" {}
+provider "kubernetes" {
+  host  = "https://gke-….us-central1.gke.goog" # gcloud container clusters describe … --format 'value(controlPlaneEndpointsConfig.dnsEndpointConfig.endpoint)'
+  token = data.google_client_config.this.access_token
+}
+
+module "adx" {
+  source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=vX.Y.Z"
+
+  project_id           = "acme-adx"
+  region               = "us-central1"
+  dosu_service_account = "…@….iam.gserviceaccount.com" # from Dosu
+  binauthz_attestors   = ["projects/…/attestors/…"]     # from Dosu
+
+  cluster_name         = "prod"
+  cluster_location     = "us-central1"
+  node_service_account = "…-compute@developer.gserviceaccount.com" # so the nodes can pull ADX's image
+}
+
+output "bootstrap" {
+  value = module.adx.bootstrap
+}
+```
+
+Send Dosu the `bootstrap` output (`deploy/gcp/scripts/gke-preflight.sh
+after` writes it as `adx-bootstrap.json`). It holds emails and names, no
+secret values.
+
+## From Cloud Shell
+
+The same apply, with nothing to install, from Cloud Shell: a tutorial walks
+through it, as you, with this module from the release's checkout and the
+state in a bucket of yours. Open it at your release's tag:
+
+```text
+https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=vX.Y.Z&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md
+```
+
+The configuration it applies is [deploy/gcp/cloudshell/gke](../../cloudshell/gke).
+
+## Binary Authorization
+
+By default the bootstrap sets the project's Binary Authorization policy to
+require Dosu's attestors. That replaces the project's **whole** policy,
+every cluster's rules in it, not only ADX's. It's enforced on the cluster
+once you turn Binary Authorization on for it
+(`--binauthz-evaluation-mode PROJECT_SINGLETON_POLICY_ENFORCE`).
+
+If the project has a policy of its own you keep, set `binauthz_policy =
+false`: the bootstrap leaves it alone and needs no attestors. Add Dosu's
+attestors to your own policy for ADX's image if you want the check, and
+verify the image's cosign signature before each release either way.
+
+`dosu_access = false` ends Dosu's access, as in adx-gcp-bootstrap.

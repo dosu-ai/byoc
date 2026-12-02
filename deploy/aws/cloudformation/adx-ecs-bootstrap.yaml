@@ -1,0 +1,1580 @@
+# ADX on ECS, your side in AWS, as CloudFormation. Generated from
+# deploy/aws/modules/adx-aws-bootstrap (runtime = "ecs") by generate.py,
+# which CI runs to check the two still match: don't edit it by hand.
+# README.md beside it says how to deploy it.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ADX on ECS, your side in AWS: adx-manager, the workloads'' task and execution roles, the job runner''s
+  role, the secrets, Dosu''s state bucket.'
+Parameters:
+  DosuRoleArn:
+    Type: String
+    Description: Dosu's control-plane role (from Dosu).
+    AllowedPattern: ^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$
+  ExternalId:
+    Type: String
+    Description: Your external ID (from Dosu).
+    AllowedPattern: ^[A-Za-z0-9+=,.@:/_-]{16,1224}$
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ''
+    Description: A permissions boundary for every role, if your organization requires one.
+  DosuAccess:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: 'false: Dosu can no longer assume adx-manager. ADX keeps running.'
+Conditions:
+  HasBoundary:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: PermissionsBoundaryArn
+      - ''
+  DosuAccess:
+    Fn::Equals:
+    - Ref: DosuAccess
+    - 'true'
+Resources:
+  ManagerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-manager
+      Description: Dosu manages ADX's infrastructure as this role. Created by adx-aws-bootstrap.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Dosu
+          Effect:
+            Fn::If: [DosuAccess, Allow, Deny]
+          Principal:
+            AWS:
+              Ref: DosuRoleArn
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              sts:ExternalId:
+                Ref: ExternalId
+        - Sid: DosuSourceIdentity
+          Effect:
+            Fn::If: [DosuAccess, Allow, Deny]
+          Principal:
+            AWS:
+              Ref: DosuRoleArn
+          Action: sts:SetSourceIdentity
+      ManagedPolicyArns:
+      - Ref: PolicyAdxManagerAccess
+      - Ref: PolicyAdxManagerCompute
+      - Ref: PolicyAdxManagerData
+      - Ref: PolicyAdxManagerNetwork
+      - Ref: PolicyAdxManagerObservability
+      - Ref: PolicyAdxManagerStorage
+      - Ref: PolicyAdxManagerGuardrailsControl
+      - Ref: PolicyAdxManagerGuardrailsData
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  PolicyAdxManagerAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-access
+      Description: 'What Dosu may do to run ADX: access. Created by adx-aws-bootstrap; see permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: PassRuntimeRoles
+          Effect: Allow
+          Action: ['iam:PassRole']
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-api
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-auth
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-dashboard
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-worker
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-worker
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-api-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-auth-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-dashboard-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-worker-execution
+          - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-worker-execution
+          Condition:
+            StringEquals:
+              iam:PassedToService: ecs-tasks.amazonaws.com
+        - Sid: PassJobRunnerRole
+          Effect: Allow
+          Action: ['iam:PassRole']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-job-runner
+          Condition:
+            StringEquals:
+              iam:PassedToService: lambda.amazonaws.com
+        - Sid: ReadAdxRoles
+          Effect: Allow
+          Action: ['iam:GetRole', 'iam:ListRolePolicies', 'iam:ListAttachedRolePolicies', 'iam:GetRolePolicy']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-*
+        - Sid: AcmKeyGrants
+          Effect: Allow
+          Action: ['kms:CreateGrant', 'kms:DescribeKey']
+          Resource: '*'
+          Condition:
+            Bool:
+              kms:GrantIsForAWSResource: 'true'
+            StringEquals:
+              kms:ViaService:
+                Fn::Sub: acm.${AWS::Region}.amazonaws.com
+        - Sid: ServiceLinkedRoles
+          Effect: Allow
+          Action: ['iam:CreateServiceLinkedRole']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              iam:AWSServiceName: [ecs.amazonaws.com, ecs.application-autoscaling.amazonaws.com, elasticloadbalancing.amazonaws.com,
+                rds.amazonaws.com, elasticfilesystem.amazonaws.com]
+  PolicyAdxManagerCompute:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-compute
+      Description: 'What Dosu may do to run ADX: compute. Created by adx-aws-bootstrap; see permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Ecs
+          Effect: Allow
+          Action: ['ecs:*', 'application-autoscaling:*']
+          Resource: '*'
+        - Sid: JobRunner
+          Effect: Allow
+          Action: ['lambda:CreateFunction', 'lambda:DeleteFunction', 'lambda:UpdateFunctionCode', 'lambda:UpdateFunctionConfiguration',
+            'lambda:PublishVersion', 'lambda:InvokeFunction', 'lambda:Get*', 'lambda:List*', 'lambda:TagResource',
+            'lambda:UntagResource', 'lambda:PutFunctionConcurrency', 'lambda:DeleteFunctionConcurrency']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:adx-*
+        - Sid: ListFunctions
+          Effect: Allow
+          Action: ['lambda:ListFunctions', 'lambda:GetAccountSettings']
+          Resource: '*'
+  PolicyAdxManagerData:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-data
+      Description: 'What Dosu may do to run ADX: data. Created by adx-aws-bootstrap; see permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Databases
+          Effect: Allow
+          Action: ['rds:*', 'elasticfilesystem:*']
+          Resource: '*'
+  PolicyAdxManagerGuardrailsControl:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-guardrails-control
+      Description: 'What Dosu must never do in this account: control. Created by adx-aws-bootstrap; see guardrails.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: NoIam
+          Effect: Deny
+          Action: ['iam:CreateRole', 'iam:CreateUser', 'iam:CreateGroup', 'iam:CreateAccessKey', 'iam:CreateLoginProfile',
+            'iam:CreatePolicy*', 'iam:CreateInstanceProfile', 'iam:CreateOpenIDConnectProvider', 'iam:CreateSAMLProvider',
+            'iam:CreateServiceSpecificCredential', 'iam:Put*', 'iam:Attach*', 'iam:Detach*', 'iam:Update*', 'iam:Add*',
+            'iam:Remove*', 'iam:SetDefaultPolicyVersion', 'iam:Tag*', 'iam:Untag*', 'iam:Upload*', 'iam:DeleteRole*',
+            'iam:DeletePolicy*', 'iam:DeleteUser*', 'iam:DeleteAccessKey', 'sts:AssumeRole', 'sts:AssumeRoleWithSAML',
+            'sts:AssumeRoleWithWebIdentity', 'sts:GetFederationToken']
+          Resource: '*'
+        - Sid: NoKeyAdministration
+          Effect: Deny
+          Action: ['kms:CreateKey', 'kms:PutKeyPolicy', 'kms:ScheduleKeyDeletion', 'kms:DisableKey', 'kms:DisableKeyRotation',
+            'kms:ImportKeyMaterial', 'kms:DeleteImportedKeyMaterial', 'kms:ReplicateKey', 'kms:UpdatePrimaryRegion']
+          Resource: '*'
+        - Sid: NoDirectKeyUse
+          Effect: Deny
+          Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:CreateGrant']
+          Resource: '*'
+          Condition:
+            StringNotEquals:
+              kms:ViaService:
+              - Fn::Sub: s3.${AWS::Region}.amazonaws.com
+              - Fn::Sub: rds.${AWS::Region}.amazonaws.com
+              - Fn::Sub: elasticfilesystem.${AWS::Region}.amazonaws.com
+              - Fn::Sub: acm.${AWS::Region}.amazonaws.com
+              - Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+        - Sid: KeyThroughSecretsManagerForLicenseOnly
+          Effect: Deny
+          Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:CreateGrant']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              kms:ViaService:
+                Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+            StringNotEquals:
+              kms:EncryptionContext:SecretARN:
+                Ref: SecretAdxLicenseKey
+        - Sid: NoShells
+          Effect: Deny
+          Action: ['ecs:ExecuteCommand', 'ssm:StartSession', 'ssm:SendCommand', 'ssmmessages:*', 'ec2-instance-connect:*',
+            'ec2:RunInstances', 'ec2:StartInstances', 'ec2:CreateFleet', 'ec2:RequestSpot*', 'ec2:GetPasswordData',
+            'ec2:GetConsoleOutput', 'ec2:GetConsoleScreenshot']
+          Resource: '*'
+        - Sid: NoNetworkLinks
+          Effect: Deny
+          Action: ['ec2:*VpcPeeringConnection*', 'ec2:*TransitGateway*', 'ec2:*VpnConnection*', 'ec2:*VpnGateway*',
+            'ec2:*CustomerGateway*', 'ec2:*ClientVpn*', 'ec2:*TrafficMirror*', 'ec2:*NetworkInterfacePermission*',
+            'ec2:CreateSnapshot*', 'ec2:ModifySnapshotAttribute', 'ec2:CreateImage', 'ec2:ModifyImageAttribute',
+            'ec2:CreateInstanceExportTask', 'ram:*']
+          Resource: '*'
+        - Sid: NoClusterAccess
+          Effect: Deny
+          Action: ['eks:CreateAccessEntry', 'eks:UpdateAccessEntry', 'eks:DeleteAccessEntry', 'eks:AssociateAccessPolicy',
+            'eks:DisassociateAccessPolicy', 'eks:*PodIdentityAssociation*', 'eks:AssociateIdentityProviderConfig',
+            'eks:AssociateEncryptionConfig', 'eks:UpdateClusterConfig', 'eks:UpdateClusterVersion', 'eks:CreateCluster',
+            'eks:DeleteCluster', 'eks:*Nodegroup*', 'eks:*Addon*', 'eks:*FargateProfile*', 'eks:*Capability*']
+          Resource: '*'
+        - Sid: NoAuditOrAccountChanges
+          Effect: Deny
+          Action: ['cloudtrail:StopLogging', 'cloudtrail:DeleteTrail', 'cloudtrail:UpdateTrail', 'cloudtrail:PutEventSelectors',
+            'cloudtrail:DeleteEventDataStore', 'cloudtrail:StopEventDataStoreIngestion', 'cloudtrail:UpdateEventDataStore',
+            'config:Delete*', 'config:Stop*', 'guardduty:Delete*', 'guardduty:Disable*', 'guardduty:Update*', 'organizations:*',
+            'account:*', 'acm:ExportCertificate', 'lambda:AddPermission', 'lambda:*FunctionUrl*', 'wafv2:PutPermissionPolicy']
+          Resource: '*'
+        - Sid: OnlyAdxRegion
+          Effect: Deny
+          NotAction: ['iam:*', 'sts:*', 'route53:*', 'support:*', 'health:*']
+          Resource: '*'
+          Condition:
+            StringNotEquals:
+              aws:RequestedRegion:
+                Fn::Sub: ${AWS::Region}
+  PolicyAdxManagerGuardrailsData:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-guardrails-data
+      Description: 'What Dosu must never do in this account: data. Created by adx-aws-bootstrap; see guardrails.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: NoObjects
+          Effect: Deny
+          Action: ['s3:GetObject*', 's3:PutObject*', 's3:DeleteObject*', 's3:RestoreObject', 's3:ReplicateObject',
+            's3:ReplicateDelete', 's3:ReplicateTags', 's3:ObjectOwnerOverrideToBucketOwner', 's3:BypassGovernanceRetention']
+          NotResource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+        - Sid: NoBucketAccess
+          Effect: Deny
+          Action: ['s3:PutBucketPolicy', 's3:DeleteBucketPolicy', 's3:PutBucketAcl', 's3:PutAccountPublicAccessBlock',
+            's3:PutAccessPointPolicy*', 's3:PutAccessPointPublicAccessBlock', 's3:CreateAccessPoint*', 's3:CreateAccessGrant*',
+            's3:PutMultiRegionAccessPointPolicy', 's3:PutReplicationConfiguration', 's3:PutInventoryConfiguration',
+            's3:PutBucketNotification', 's3:CreateJob']
+          Resource: '*'
+        - Sid: NoSecretValues
+          Effect: Deny
+          Action: ['secretsmanager:GetSecretValue', 'secretsmanager:BatchGetSecretValue', 'secretsmanager:UpdateSecret',
+            'secretsmanager:UpdateSecretVersionStage', 'secretsmanager:CreateSecret', 'secretsmanager:DeleteSecret',
+            'secretsmanager:RestoreSecret', 'secretsmanager:RotateSecret', 'secretsmanager:CancelRotateSecret',
+            'secretsmanager:PutResourcePolicy', 'secretsmanager:DeleteResourcePolicy', 'secretsmanager:ReplicateSecretToRegions',
+            'secretsmanager:AcceptCrossAccountReplication', 'secretsmanager:AssociateCrossAccountReplica']
+          Resource: '*'
+        - Sid: NoSecretWrites
+          Effect: Deny
+          Action: ['secretsmanager:PutSecretValue']
+          NotResource:
+          - Ref: SecretAdxLicenseKey
+        - Sid: NoDatabaseContents
+          Effect: Deny
+          Action: ['rds-db:connect', 'rds-data:*', 'rds:StartExportTask', 'rds:ModifyDBSnapshotAttribute', 'rds:ModifyDBClusterSnapshotAttribute',
+            'rds:CreateIntegration', 'rds:EnableHttpEndpoint', 'rds:DownloadDBLogFilePortion', 'rds:DownloadCompleteDBLogFile']
+          Resource: '*'
+        - Sid: NoFileSystemContents
+          Effect: Deny
+          Action: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite', 'elasticfilesystem:ClientRootAccess',
+            'elasticfilesystem:PutFileSystemPolicy', 'elasticfilesystem:DeleteFileSystemPolicy']
+          Resource: '*'
+        - Sid: NoLogContents
+          Effect: Deny
+          Action: ['logs:GetLogEvents', 'logs:FilterLogEvents', 'logs:GetLogRecord', 'logs:StartQuery', 'logs:GetQueryResults',
+            'logs:StartLiveTail', 'logs:Unmask', 'logs:CreateExportTask', 'logs:PutSubscriptionFilter', 'logs:PutDestination*',
+            'logs:PutDelivery*', 'logs:CreateDelivery', 'logs:PutResourcePolicy', 'logs:PutAccountPolicy', 'logs:PutDataProtectionPolicy',
+            'logs:DeleteDataProtectionPolicy']
+          Resource: '*'
+  PolicyAdxManagerNetwork:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-network
+      Description: 'What Dosu may do to run ADX: network. Created by adx-aws-bootstrap; see permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Network
+          Effect: Allow
+          Action: ['ec2:Describe*', 'ec2:GetManagedPrefixListEntries', 'ec2:GetSecurityGroupsForVpc', 'ec2:Create*',
+            'ec2:Delete*', 'ec2:Modify*', 'ec2:Associate*', 'ec2:Disassociate*', 'ec2:Attach*', 'ec2:Detach*', 'ec2:Allocate*',
+            'ec2:Release*', 'ec2:Authorize*', 'ec2:Revoke*', 'ec2:Replace*', 'ec2:UpdateSecurityGroupRuleDescriptions*']
+          Resource: '*'
+        - Sid: LoadBalancing
+          Effect: Allow
+          Action: ['elasticloadbalancing:*', 'acm:*', 'wafv2:*', 'route53:*', 'servicediscovery:*']
+          Resource: '*'
+  PolicyAdxManagerObservability:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-observability
+      Description: 'What Dosu may do to run ADX: observability. Created by adx-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: LogGroups
+          Effect: Allow
+          Action: ['logs:CreateLogGroup', 'logs:DeleteLogGroup', 'logs:PutRetentionPolicy', 'logs:DeleteRetentionPolicy',
+            'logs:PutMetricFilter', 'logs:DeleteMetricFilter', 'logs:TagResource', 'logs:UntagResource', 'logs:ListTagsForResource',
+            'logs:TagLogGroup', 'logs:UntagLogGroup', 'logs:ListTagsLogGroup', 'logs:AssociateKmsKey', 'logs:DisassociateKmsKey']
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx*
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/adx-*
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/ecs/containerinsights/adx/*
+        - Sid: DescribeLogs
+          Effect: Allow
+          Action: ['logs:DescribeLogGroups', 'logs:DescribeMetricFilters']
+          Resource: '*'
+        - Sid: Metrics
+          Effect: Allow
+          Action: ['cloudwatch:*Alarm*', 'cloudwatch:*Dashboard*', 'cloudwatch:*AnomalyDetector*', 'cloudwatch:Describe*',
+            'cloudwatch:GetMetric*', 'cloudwatch:ListMetrics', 'cloudwatch:TagResource', 'cloudwatch:UntagResource',
+            'cloudwatch:ListTagsForResource']
+          Resource: '*'
+        - Sid: AlarmTopic
+          Effect: Allow
+          Action: ['sns:CreateTopic', 'sns:DeleteTopic', 'sns:GetTopicAttributes', 'sns:SetTopicAttributes', 'sns:Subscribe',
+            'sns:Unsubscribe', 'sns:GetSubscriptionAttributes', 'sns:SetSubscriptionAttributes', 'sns:ListSubscriptionsByTopic',
+            'sns:TagResource', 'sns:UntagResource', 'sns:ListTagsForResource']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:adx-*
+        - Sid: ListTopics
+          Effect: Allow
+          Action: ['sns:ListTopics']
+          Resource: '*'
+  PolicyAdxManagerStorage:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: adx-manager-storage
+      Description: 'What Dosu may do to run ADX: storage. Created by adx-aws-bootstrap; see permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Buckets
+          Effect: Allow
+          Action: ['s3:CreateBucket', 's3:DeleteBucket', 's3:ListBucket', 's3:Get*', 's3:Put*']
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-tofu-state-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-sessions-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-*
+        - Sid: ListBuckets
+          Effect: Allow
+          Action: ['s3:ListAllMyBuckets', 's3:GetAccountPublicAccessBlock']
+          Resource: '*'
+        - Sid: State
+          Effect: Allow
+          Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:s3:::adx-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+        - Sid: SecretsMetadata
+          Effect: Allow
+          Action: ['secretsmanager:DescribeSecret', 'secretsmanager:ListSecretVersionIds', 'secretsmanager:GetResourcePolicy']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:adx-*
+        - Sid: ListSecrets
+          Effect: Allow
+          Action: ['secretsmanager:ListSecrets']
+          Resource: '*'
+        - Sid: WriteLicenseKey
+          Effect: Allow
+          Action: ['secretsmanager:PutSecretValue']
+          Resource:
+            Ref: SecretAdxLicenseKey
+  RoleAdxApi:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-api
+      Description: 'ADX API: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  RoleAdxApiExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-api-execution
+      Description: 'ADX API: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxInstallationId
+            - Ref: SecretAdxLicenseKey
+            - Ref: SecretAdxSealingKey
+            - Ref: SecretAdxSeshiAdminToken
+            - Ref: SecretAdxSeshiServiceToken
+            - Ref: SecretAdxSeshiSqlToken
+            - Ref: SecretAdxAnthropicApiKey
+            - Ref: SecretAdxGoogleClientSecret
+            - Ref: SecretAdxGotrueJwtKeys
+            - Ref: SecretAdxJwtSecret
+            - Ref: SecretAdxLocalTokenEncryptionKey
+            - Ref: SecretAdxOpenaiApiKey
+            - Ref: SecretAdxOpenaiEmbeddingApiKey
+            - Ref: SecretAdxPostgresPassword
+            - Ref: SecretAdxSupabaseApiKey
+            - Ref: SecretAdxSupabaseAuthAdminPassword
+            - Ref: SecretAdxSupabasePublishableKey
+  RoleAdxAuth:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-auth
+      Description: 'ADX auth (GoTrue): what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  RoleAdxAuthExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-auth-execution
+      Description: 'ADX auth (GoTrue): what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxSupabaseAuthAdminPassword
+            - Ref: SecretAdxJwtSecret
+            - Ref: SecretAdxGotrueJwtKeys
+            - Ref: SecretAdxGoogleClientSecret
+  RoleAdxDashboard:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-dashboard
+      Description: 'ADX dashboard: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  RoleAdxDashboardExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-dashboard-execution
+      Description: 'ADX dashboard: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxSupabasePublishableKey
+  RoleAdxJobRunner:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-job-runner
+      Description: Runs ADX's first-run and migration jobs during an apply. Created by adx-aws-bootstrap.
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: lambda.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: RunJobs
+            Effect: Allow
+            Action: ['ecs:RunTask']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/adx-*-job:*
+            Condition:
+              ArnEquals:
+                ecs:cluster:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/adx
+          - Sid: TagJobs
+            Effect: Allow
+            Action: ['ecs:TagResource']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/adx/*
+            Condition:
+              StringEquals:
+                ecs:CreateAction: RunTask
+          - Sid: WatchJobs
+            Effect: Allow
+            Action: ['ecs:DescribeTasks', 'ecs:StopTask']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/adx/*
+            Condition:
+              ArnEquals:
+                ecs:cluster:
+                  Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/adx
+          - Sid: PassJobRoles
+            Effect: Allow
+            Action: ['iam:PassRole']
+            Resource:
+            - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate
+            - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi
+            - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate-execution
+            - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-execution
+            Condition:
+              StringEquals:
+                iam:PassedToService: ecs-tasks.amazonaws.com
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/adx-*
+  RoleAdxMigrate:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-migrate
+      Description: 'ADX migrate and first-run jobs: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Secrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue', 'secretsmanager:DescribeSecret']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:adx-*
+          - Sid: DatabaseInit
+            Effect: Allow
+            Action: ['rds:ModifyDBInstance', 'rds:DescribeDBInstances']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:adx-postgres
+  RoleAdxMigrateExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-migrate-execution
+      Description: 'ADX migrate and first-run jobs: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxInstallationId
+            - Ref: SecretAdxLicenseKey
+            - Ref: SecretAdxSealingKey
+            - Ref: SecretAdxSeshiAdminToken
+            - Ref: SecretAdxSeshiServiceToken
+            - Ref: SecretAdxSeshiSqlToken
+            - Ref: SecretAdxAnthropicApiKey
+            - Ref: SecretAdxGoogleClientSecret
+            - Ref: SecretAdxGotrueJwtKeys
+            - Ref: SecretAdxJwtSecret
+            - Ref: SecretAdxLocalTokenEncryptionKey
+            - Ref: SecretAdxOpenaiApiKey
+            - Ref: SecretAdxOpenaiEmbeddingApiKey
+            - Ref: SecretAdxPostgresPassword
+            - Ref: SecretAdxSupabaseApiKey
+            - Ref: SecretAdxSupabaseAuthAdminPassword
+            - Ref: SecretAdxSupabasePublishableKey
+  RoleAdxSeshi:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-seshi
+      Description: 'ADX seshi: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Secrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue', 'secretsmanager:DescribeSecret']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:adx-seshi-*
+          - Sid: SessionBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-sessions-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SessionObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-sessions-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: AssumeSeshiSql
+            Effect: Allow
+            Action: ['sts:AssumeRole']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-sql
+  RoleAdxSeshiExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-seshi-execution
+      Description: 'ADX seshi: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxSealingKey
+  RoleAdxSeshiSql:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-seshi-sql
+      Description: Read-only role for seshi DuckDB SQL over the search bucket. Assumed by adx-seshi only. Created
+        by adx-aws-bootstrap.
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: SeshiApi
+          Effect: Allow
+          Principal:
+            AWS:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi
+          Action: ['sts:AssumeRole']
+          Condition:
+            StringEquals:
+              aws:PrincipalAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      MaxSessionDuration: 3600
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+    DependsOn: [RoleAdxSeshi]
+  RoleAdxSeshiWorker:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-seshi-worker
+      Description: 'ADX seshi worker: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: SessionBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-sessions-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SessionObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-sessions-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::adx-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+  RoleAdxSeshiWorkerExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-seshi-worker-execution
+      Description: 'ADX seshi worker: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxSealingKey
+  RoleAdxWorker:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-worker
+      Description: 'ADX DBOS worker: what its code runs as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  RoleAdxWorkerExecution:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: adx-worker-execution
+      Description: 'ADX DBOS worker: what ECS starts its tasks as. Created by adx-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+            StringEquals:
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+      Policies:
+      - PolicyName: adx
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Logs
+            Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/adx/*
+          - Sid: PullImages
+            Effect: Allow
+            Action: ['ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer', 'ecr:BatchCheckLayerAvailability']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+          - Sid: EcrToken
+            Effect: Allow
+            Action: ['ecr:GetAuthorizationToken']
+            Resource: '*'
+          - Sid: InjectSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue']
+            Resource:
+            - Ref: SecretAdxInstallationId
+            - Ref: SecretAdxLicenseKey
+            - Ref: SecretAdxSealingKey
+            - Ref: SecretAdxSeshiAdminToken
+            - Ref: SecretAdxSeshiServiceToken
+            - Ref: SecretAdxSeshiSqlToken
+            - Ref: SecretAdxAnthropicApiKey
+            - Ref: SecretAdxGoogleClientSecret
+            - Ref: SecretAdxGotrueJwtKeys
+            - Ref: SecretAdxJwtSecret
+            - Ref: SecretAdxLocalTokenEncryptionKey
+            - Ref: SecretAdxOpenaiApiKey
+            - Ref: SecretAdxOpenaiEmbeddingApiKey
+            - Ref: SecretAdxPostgresPassword
+            - Ref: SecretAdxSupabaseApiKey
+            - Ref: SecretAdxSupabaseAuthAdminPassword
+            - Ref: SecretAdxSupabasePublishableKey
+  SecretAdxAnthropicApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-anthropic-api-key
+      Description: Anthropic API key.
+      Tags:
+      - Key: adx-env
+        Value: ANTHROPIC_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxGoogleClientSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-google-client-secret
+      Description: Secret of the Google OAuth client people sign in with.
+      Tags:
+      - Key: adx-env
+        Value: GOOGLE_CLIENT_SECRET
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxGotrueJwtKeys:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-gotrue-jwt-keys
+      Description: GoTrue's ES256 signing key, as a JWK set.
+      Tags:
+      - Key: adx-env
+        Value: GOTRUE_JWT_KEYS
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxInstallationId:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-installation-id
+      Description: 'The installation''s ID, which it reports usage to Dosu with. Never replace it: a new one is
+        a new installation on your license.'
+      Tags:
+      - Key: adx-env
+        Value: ADX_INSTALLATION_ID
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxJwtSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-jwt-secret
+      Description: GoTrue's shared JWT secret.
+      Tags:
+      - Key: adx-env
+        Value: JWT_SECRET
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxLicenseKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-license-key
+      Description: ADX's license key. Dosu puts it here (adx-manager may write it, not read it). Setting the installation
+        up takes it.
+      Tags:
+      - Key: adx-env
+        Value: ADX_LICENSE_KEY
+      - Key: adx-secret-source
+        Value: dosu
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxLocalTokenEncryptionKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-local-token-encryption-key
+      Description: Key that seals stored credentials.
+      Tags:
+      - Key: adx-env
+        Value: LOCAL_TOKEN_ENCRYPTION_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxOpenaiApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-openai-api-key
+      Description: OpenAI API key.
+      Tags:
+      - Key: adx-env
+        Value: OPENAI_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxOpenaiEmbeddingApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-openai-embedding-api-key
+      Description: API key for embeddings, if not OPENAI_API_KEY.
+      Tags:
+      - Key: adx-env
+        Value: OPENAI_EMBEDDING_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxPostgresPassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-postgres-password
+      Description: Password of the postgres role.
+      Tags:
+      - Key: adx-env
+        Value: POSTGRES_PASSWORD
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSealingKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-sealing-key
+      Description: 'Key seshi seals sources'' secrets with in its bucket. Never replace it: a new one can''t open
+        what the old one sealed.'
+      Tags:
+      - Key: adx-env
+        Value: ADX_SEALING_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSeshiAdminToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-seshi-admin-token
+      Description: 'seshi admin token: device tokens and seshi''s runtime config (the org''s rules, sources).'
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_ADMIN_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSeshiServiceToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-seshi-service-token
+      Description: seshi token the API reads sessions with.
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_SERVICE_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSeshiSqlToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-seshi-sql-token
+      Description: seshi token the API runs read-only SQL queries with.
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_SQL_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSupabaseApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-supabase-api-key
+      Description: Token for GoTrue's service_role.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_API_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSupabaseAuthAdminPassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-supabase-auth-admin-password
+      Description: Password GoTrue signs in to Postgres with.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_AUTH_ADMIN_PASSWORD
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  SecretAdxSupabasePublishableKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-supabase-publishable-key
+      Description: Token for GoTrue's anon role.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_PUBLISHABLE_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  StateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::Sub: adx-tofu-state-${AWS::AccountId}-${AWS::Region}
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+          BucketKeyEnabled: false
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+        - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+        - Id: old-state
+          Status: Enabled
+          NoncurrentVersionExpiration:
+            NoncurrentDays: 1
+            NewerNoncurrentVersions: 20
+          AbortIncompleteMultipartUpload:
+            DaysAfterInitiation: 7
+      Tags:
+      - Key: managed-by
+        Value: adx-aws-bootstrap
+  StateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: StateBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: TlsOnly
+          Effect: Deny
+          Principal: '*'
+          Action: s3:*
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-tofu-state-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::adx-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+          Condition:
+            Bool:
+              aws:SecureTransport: 'false'
+Outputs:
+  BootstrapAccountId:
+    Description: account_id
+    Value:
+      Fn::Sub: '"${AWS::AccountId}"'
+  BootstrapClusterName:
+    Description: cluster_name
+    Value: '"adx"'
+  BootstrapDatabaseIdentifier:
+    Description: database_identifier
+    Value: '"adx-postgres"'
+  BootstrapExecutionRoleArns:
+    Description: execution_role_arns
+    Value:
+      Fn::Sub: '{"api":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-api-execution","auth":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-auth-execution","dashboard":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-dashboard-execution","migrate":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate-execution","seshi":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-execution","seshi_worker":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-worker-execution","worker":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-worker-execution"}'
+  BootstrapGeneratedSecrets:
+    Description: generated_secrets
+    Value: '["ADX_INSTALLATION_ID","ADX_SEALING_KEY","ADX_SESHI_ADMIN_TOKEN","ADX_SESHI_SERVICE_TOKEN","ADX_SESHI_SQL_TOKEN","GOTRUE_JWT_KEYS","JWT_SECRET","LOCAL_TOKEN_ENCRYPTION_KEY","POSTGRES_PASSWORD","SUPABASE_API_KEY","SUPABASE_AUTH_ADMIN_PASSWORD","SUPABASE_PUBLISHABLE_KEY"]'
+  BootstrapJobRunnerRoleArn:
+    Description: job_runner_role_arn
+    Value:
+      Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-job-runner"'
+  BootstrapLogGroupPrefix:
+    Description: log_group_prefix
+    Value: '"/adx"'
+  BootstrapManagerRoleArn:
+    Description: manager_role_arn
+    Value:
+      Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-manager"'
+  BootstrapProvidedSecrets:
+    Description: provided_secrets
+    Value: '{"ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key"}'
+  BootstrapRegion:
+    Description: region
+    Value:
+      Fn::Sub: '"${AWS::Region}"'
+  BootstrapRuntime:
+    Description: runtime
+    Value: '"ecs"'
+  BootstrapSearchBucket:
+    Description: search_bucket
+    Value:
+      Fn::Sub: '"adx-search-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapSecretArns:
+    Description: secret_arns
+    Value:
+      Fn::Sub: '{"ADX_INSTALLATION_ID":"${SecretAdxInstallationId}","ADX_LICENSE_KEY":"${SecretAdxLicenseKey}","ADX_SEALING_KEY":"${SecretAdxSealingKey}","ADX_SESHI_ADMIN_TOKEN":"${SecretAdxSeshiAdminToken}","ADX_SESHI_SERVICE_TOKEN":"${SecretAdxSeshiServiceToken}","ADX_SESHI_SQL_TOKEN":"${SecretAdxSeshiSqlToken}","ANTHROPIC_API_KEY":"${SecretAdxAnthropicApiKey}","GOOGLE_CLIENT_SECRET":"${SecretAdxGoogleClientSecret}","GOTRUE_JWT_KEYS":"${SecretAdxGotrueJwtKeys}","JWT_SECRET":"${SecretAdxJwtSecret}","LOCAL_TOKEN_ENCRYPTION_KEY":"${SecretAdxLocalTokenEncryptionKey}","OPENAI_API_KEY":"${SecretAdxOpenaiApiKey}","OPENAI_EMBEDDING_API_KEY":"${SecretAdxOpenaiEmbeddingApiKey}","POSTGRES_PASSWORD":"${SecretAdxPostgresPassword}","SUPABASE_API_KEY":"${SecretAdxSupabaseApiKey}","SUPABASE_AUTH_ADMIN_PASSWORD":"${SecretAdxSupabaseAuthAdminPassword}","SUPABASE_PUBLISHABLE_KEY":"${SecretAdxSupabasePublishableKey}"}'
+  BootstrapSecretNames:
+    Description: secret_names
+    Value: '{"ADX_INSTALLATION_ID":"adx-installation-id","ADX_LICENSE_KEY":"adx-license-key","ADX_SEALING_KEY":"adx-sealing-key","ADX_SESHI_ADMIN_TOKEN":"adx-seshi-admin-token","ADX_SESHI_SERVICE_TOKEN":"adx-seshi-service-token","ADX_SESHI_SQL_TOKEN":"adx-seshi-sql-token","ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","GOTRUE_JWT_KEYS":"adx-gotrue-jwt-keys","JWT_SECRET":"adx-jwt-secret","LOCAL_TOKEN_ENCRYPTION_KEY":"adx-local-token-encryption-key","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key","POSTGRES_PASSWORD":"adx-postgres-password","SUPABASE_API_KEY":"adx-supabase-api-key","SUPABASE_AUTH_ADMIN_PASSWORD":"adx-supabase-auth-admin-password","SUPABASE_PUBLISHABLE_KEY":"adx-supabase-publishable-key"}'
+  BootstrapSeshiSqlRoleArn:
+    Description: seshi_sql_role_arn
+    Value:
+      Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-sql"'
+  BootstrapSessionBucket:
+    Description: session_bucket
+    Value:
+      Fn::Sub: '"adx-sessions-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapStateBucket:
+    Description: state_bucket
+    Value:
+      Fn::Sub: '"adx-tofu-state-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapTaskRoleArns:
+    Description: task_role_arns
+    Value:
+      Fn::Sub: '{"api":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-api","auth":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-auth","dashboard":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-dashboard","migrate":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-migrate","seshi":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi","seshi_worker":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-seshi-worker","worker":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-worker"}'

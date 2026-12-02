@@ -1,0 +1,83 @@
+variable "region" {
+  description = "The region ADX runs in, the cluster's. The aws provider must be configured for it."
+  type        = string
+}
+
+variable "dosu_role_arn" {
+  description = "Dosu's control-plane role. Dosu gives you this value."
+  type        = string
+}
+
+variable "external_id" {
+  description = "Your external ID, unique to your installation. Dosu gives you this value."
+  type        = string
+}
+
+variable "dosu_access" {
+  description = "Whether Dosu can assume adx-manager. Set to false and apply to revoke Dosu's access; ADX keeps running."
+  type        = bool
+  default     = true
+}
+
+variable "cluster_name" {
+  description = "Your EKS cluster, in this account and region. Its authentication mode must allow access entries, and the EKS Pod Identity Agent must run on it."
+  type        = string
+}
+
+variable "oidc_provider_arn" {
+  description = "The cluster's IAM OIDC provider. The External Secrets Operator reads ADX's secrets through it, as the ServiceAccount adx-secrets in ADX's namespace only (IRSA)."
+  type        = string
+}
+
+variable "domain" {
+  description = "ADX's domain. adx-manager may change Route 53 records only for it and the names under it. Null: none, and ADX's DNS stays yours."
+  type        = string
+  default     = null
+}
+
+variable "eks_auto_mode" {
+  description = "Whether the cluster runs EKS Auto Mode. With it, this creates the IngressClass alb for Auto Mode's load balancer controller; without it, the AWS Load Balancer Controller's chart has made one."
+  type        = bool
+}
+
+variable "image_repository" {
+  description = "The only repository ADX's pods may run images from: Dosu's, 961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx, or your mirror of it, without a tag."
+  type        = string
+  default     = "961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx"
+}
+
+variable "admission_mode" {
+  description = "\"warn\" admits a pod that breaks ADX's admission policies, and warns and audit-logs it; \"deny\" refuses it. Start with warn, then deny after a clean upgrade."
+  type        = string
+  default     = "warn"
+}
+
+variable "create_kms_key" {
+  description = "Create a customer managed KMS key for ADX's data. Leave false to use kms_key_arn, or neither for AWS managed keys."
+  type        = bool
+  default     = false
+}
+
+variable "kms_key_arn" {
+  description = "Your own KMS key for ADX's data, as an ARN."
+  type        = string
+  default     = null
+}
+
+variable "block_public_s3" {
+  description = "Turn on S3 Block Public Access for the whole account. Off by default here, since the cluster's account is usually shared: turn it on if you mean to, or if your organization sets it already."
+  type        = bool
+  default     = false
+}
+
+variable "permissions_boundary_arn" {
+  description = "A permissions boundary for every role this creates, if your organization requires one."
+  type        = string
+  default     = null
+}
+
+variable "tags" {
+  description = "Tags for the AWS resources this creates."
+  type        = map(string)
+  default     = {}
+}

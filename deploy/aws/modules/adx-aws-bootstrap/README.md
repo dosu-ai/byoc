@@ -1,0 +1,220 @@
+# adx-aws-bootstrap
+
+You apply this module once, with your own admin credentials, in an AWS account
+dedicated to ADX. It creates `adx-manager`, a role with narrow policies and
+explicit denies, and lets Dosu assume it. Dosu then builds and upgrades ADX in
+the account as `adx-manager`, and you can take that access away at any time.
+
+## Before you apply
+
+- **A dedicated account.** A new member account in your AWS Organization, with
+  nothing else in it. Where AWS can't scope a permission to ADX's resources by
+  name (most of EC2, ECS and RDS), `adx-manager`'s cover the account.
+- **Who applies it.** An administrator of the account: the module creates IAM
+  roles and policies, secrets, a bucket, optionally a KMS key, and turns on S3
+  Block Public Access for the account (`block_public_s3`).
+- **Your organization's policies.** If an SCP requires a permissions boundary
+  on new roles, pass it as `permissions_boundary_arn`. If one denies regions,
+  allow ADX's.
+- **From Dosu:** its control-plane role (`dosu_role_arn`) and your external ID
+  (`external_id`).
+
+## Apply
+
+```hcl
+module "adx_bootstrap" {
+  source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=vX.Y.Z"
+
+  region        = "us-west-2"
+  dosu_role_arn = "arn:aws:iam::…:role/…" # from Dosu
+  external_id   = "…"                     # from Dosu
+
+  # Optional
+  # create_kms_key = true                             # or
+  # kms_key_arn    = "arn:aws:kms:us-west-2:…:key/…"
+}
+
+provider "aws" {
+  region = "us-west-2"
+}
+```
+
+Keep this configuration's state wherever you keep your own. Then send Dosu
+the outputs `manager_role_arn`, `state_bucket` and `account_id`, and fill the
+secrets the `provided_secrets` output lists, the LLM API keys and the Google
+client's secret:
+
+```bash
+aws secretsmanager put-secret-value --secret-id adx-openai-api-key --secret-string "$KEY"
+```
+
+Dosu puts the license key in `adx-license-key` itself: `adx-manager` may write
+that one secret's value, and read none (the first-admin job won't open
+sign-in without a key Dosu accepts).
+
+[docs/ecs/byoc/customer-agent.md](../../docs/ecs/byoc/customer-agent.md) is
+the whole of your side as a guide for a coding agent, with a preflight
+(`scripts/ecs-preflight.sh`) that checks the account before and after.
+[cloudformation](../../cloudformation/README.md) has this module as a
+CloudFormation template.
+
+## On EKS
+
+With `runtime = "eks"`, ADX runs as a Helm chart in an EKS cluster of yours,
+in the same account, instead of on ECS. The account then needn't be ADX's
+alone: `adx-manager` gets no ECS, Lambda, EFS or VPC creation, and
+`eks:DescribeCluster` on your cluster only. It may make security groups, RDS
+resources and ACM certificates only tagged `managed-by = adx`, and change or
+delete only those, so not your cluster's or another team's; it reads the
+rest. It may change Route 53 records only for `eks.domain` and the names
+under it (the certificate's validation records), and none without it. Its
+buckets, alarms and log groups are named `adx-*`. The module also creates:
+
+- **An EKS access entry** for `adx-manager`, putting it in the Kubernetes
+  group `adx:manager` with no AWS access policy. What that group may do is
+  [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap)'s Role, in ADX's
+  namespace only. `pull_mode = true` creates none: your own Argo CD or Flux
+  installs the chart, and Dosu can't reach the cluster.
+- **Pod Identity roles and associations** for the three workloads that call
+  AWS (`adx-seshi`, `adx-seshi-worker`, `adx-migrate`), each trusted only for
+  its own ServiceAccount, namespace and cluster through the session tags EKS
+  Pod Identity sets. The other workloads get no AWS identity.
+- **`adx-secrets`**, which the External Secrets Operator reads ADX's secrets
+  as. ESO can't use Pod Identity for a ServiceAccount other than its own
+  controller's, so either give `oidc_provider_arn` (IRSA: only the
+  ServiceAccount `adx-secrets` in ADX's namespace can assume it; recommended),
+  or `external_secrets_controller_role_arn` (your controller's role assumes
+  it, so any SecretStore in the cluster could name it: only your cluster's
+  admins can make one outside ADX's namespace). With neither there is no
+  `adx-secrets`, for Kubernetes Secrets you fill: use `pull_mode` then, as
+  Dosu's app stack installs the chart with External Secrets only.
+
+```hcl
+module "adx_bootstrap" {
+  source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=vX.Y.Z"
+
+  region        = "us-east-2"
+  dosu_role_arn = "arn:aws:iam::…:role/…" # from Dosu
+  external_id   = "…"                     # from Dosu
+
+  runtime = "eks"
+  eks = {
+    cluster_name      = "prod"
+    oidc_provider_arn = "arn:aws:iam::…:oidc-provider/oidc.eks.us-east-2.amazonaws.com/id/…"
+    domain            = "adx.example.com" # ADX's DNS records; null to keep DNS yours
+  }
+}
+```
+
+The cluster needs access entries on (authentication mode `API` or
+`API_AND_CONFIG_MAP`; the plan stops if they aren't, or if
+`oidc_provider_arn` isn't the cluster's), the EKS Pod Identity Agent add-on, and nodes on EC2
+(not Fargate, which has no Pod Identity). Its endpoint must let Dosu's
+addresses in, or use `pull_mode`. Turn on the cluster's audit log: it records
+`adx-manager:SESSION` for each of Dosu's requests. Then apply
+[adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) to the cluster
+with this module's `eks` output (`namespace`, `manager_group`,
+`secret_store_provider`, `service_account_annotations`).
+[docs/eks/RUN_THROUGH.md](../../docs/eks/RUN_THROUGH.md) goes through it end to end.
+
+`dosu_access = false` still ends Dosu's access on EKS: no one can assume
+`adx-manager`, so its access entry admits no one.
+
+## What Dosu gets
+
+Dosu's role can assume `adx-manager` with your external ID, for an hour at a
+time, and no other role. There are no keys or users. As `adx-manager`, Dosu
+can manage, in ADX's region only:
+
+- the VPC, subnets, NAT, security groups and VPC endpoints;
+- the load balancer, its ACM certificate, WAF, Route 53 records and Cloud Map;
+- ECS: the cluster, task definitions, services and their autoscaling, and
+  ADX's job tasks; the `adx-*` Lambda function that runs those jobs;
+- RDS instances and EFS file systems;
+- S3 buckets named `adx-*` (their settings, not their contents) and the
+  objects of the state bucket;
+- log groups (not their contents), alarms, dashboards and the alarm topic;
+- which secrets exist and whether they have a value.
+
+It can also start ECS tasks as the roles the bootstrap creates (a task and an
+execution role for each of `api`, `worker`, `seshi`, `seshi_worker`, `auth`,
+`dashboard` and `migrate`), and the job runner as its own. The bootstrap also
+creates a read-only `adx-seshi-sql` role that `adx-seshi` assumes via STS for
+DuckDB SQL queries against the search bucket (`adx-manager` cannot assume or
+pass it). If you supply an external cross-account KMS key (`kms_key_arn`) whose
+key policy enumerates individual role ARNs rather than delegating to the ADX
+account root, also allow `adx-seshi-worker` (`Decrypt`/`GenerateDataKey`),
+`adx-seshi-sql` (`Decrypt`), and `adx-seshi-worker-execution` (`Decrypt`). The
+full list, with the reason for each group, is in [permissions.tf](permissions.tf).
+
+## What Dosu does not get
+
+On either runtime, the EKS APIs that grant access to a cluster or change one:
+access entries and access policies, Pod Identity associations, identity
+providers, cluster settings and versions, node groups, add-ons and Fargate
+profiles (`NoClusterAccess`).
+
+[guardrails.tf](guardrails.tf) denies these outright. A deny wins over any
+allow, so they hold even if a policy above is loosened:
+
+- reading or writing any object in any bucket other than the state bucket, so
+  not the session data seshi stores (it can list object names: S3 checks a
+  bucket exists with the listing permission);
+- giving a bucket a policy, an ACL or an access point, making anything public,
+  or replicating, inventorying or sending notifications about a bucket's
+  objects;
+- reading a secret's value, adding one, creating or deleting a secret, or
+  giving one a resource policy. The bootstrap creates every secret, so Dosu
+  can't choose a password or signing key and then know it;
+- connecting to the database, the RDS Data API, exporting it, sharing its
+  snapshots with another account, zero-ETL copies, or its log files;
+- mounting EFS or giving it a policy;
+- reading, querying, exporting or streaming logs, which can hold your data.
+  Attach `CloudWatchLogsReadOnlyAccess` to `adx-manager` and drop that
+  statement if you want Dosu to;
+- any IAM change: no roles, users, keys or policies, and no assuming other
+  roles;
+- administering a KMS key, or using one other than through S3, RDS and EFS;
+- a shell: ECS Exec, Session Manager, EC2 Instance Connect, or launching EC2
+  instances;
+- VPC peering, transit gateways, VPNs, traffic mirroring, or copying disks;
+- stopping or changing CloudTrail, Config or GuardDuty, or touching the
+  account or your organization;
+- acting in any other region.
+
+A plan fails if `permissions.tf` allows an action `guardrails.tf` denies by
+name, or a whole service such as `s3:*` or `kms:*` (main.tf). CI checks every
+action against AWS's published list, and that each permission-management or
+data-plane action a wildcard reaches is denied or explained
+([check-actions.py](../../scripts/check-actions.py)).
+
+## What still rests on other controls
+
+The list above is about AWS's APIs. It is not a boundary around your data,
+because `adx-manager` deploys ADX's workloads: it sets each task's command and
+environment, and starts them as the roles above. ADX's image has a shell and
+Python. So Dosu could run a task as `adx-migrate` with a command of its
+choosing and read what that role can: every ADX secret, and through them the
+database. A task as `adx-seshi` reads the session bucket.
+
+Two things differ from GCP, where Binary Authorization checks the image:
+
+- **No image check.** ECS has no equivalent, so `adx-manager` could start any
+  image. ECS records the digest each deployment runs, and CloudTrail records
+  each task definition Dosu registers.
+- **The database password.** `rds:ModifyDBInstance`, which resizing and
+  upgrading the instance need, also sets the master password. AWS offers no
+  way to allow the first and not the second, so Dosu could set a password it
+  knows. CloudTrail records the call.
+
+What protects your data from Dosu is the contract and CloudTrail, which
+records every call `adx-manager` makes, with the source identity Dosu sets for
+each session. The denies keep it from reaching data through AWS's APIs
+directly.
+
+## Revoking access
+
+Set `dosu_access = false` and apply. Dosu's role can no longer assume
+`adx-manager`; everything else stays in place, and ADX keeps running. Sessions
+Dosu already holds last up to an hour: to end them at once, use **Revoke
+active sessions** on the `adx-manager` role in the IAM console.

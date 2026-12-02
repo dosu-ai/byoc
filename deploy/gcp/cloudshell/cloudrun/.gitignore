@@ -1,0 +1,9 @@
+terraform.tfvars
+*.tfstate*
+plan.out
+h2.txt
+h5.txt
+h3-done.txt
+adx-bootstrap.json
+.terraform/
+.terraform.lock.hcl

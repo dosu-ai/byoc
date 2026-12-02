@@ -1,0 +1,173 @@
+variable "region" {
+  description = "The region ADX runs in. The provider must be configured for it: adx-manager can act in this region only."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.region))
+    error_message = "region must be an AWS region name, such as us-west-2."
+  }
+}
+
+variable "dosu_role_arn" {
+  description = "Dosu's control-plane role. It may assume adx-manager, with external_id, and nothing else. Dosu gives you this value."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.dosu_role_arn))
+    error_message = "dosu_role_arn must be an IAM role ARN, arn:aws:iam::ACCOUNT:role/NAME."
+  }
+}
+
+variable "external_id" {
+  description = "The external ID Dosu must present to assume adx-manager, unique to your installation, so no other Dosu customer's settings can reach your account. Dosu gives you this value."
+  type        = string
+
+  validation {
+    condition     = length(var.external_id) <= 1224 && can(regex("^[A-Za-z0-9+=,.@:/_-]{16,}$", var.external_id))
+    error_message = "external_id must be 16 to 1224 letters, digits or +=,.@:/_- characters."
+  }
+}
+
+variable "dosu_access" {
+  description = "Whether Dosu can assume adx-manager. Set to false and apply to revoke Dosu's access; set back to true to restore it. Everything else stays in place either way."
+  type        = bool
+  default     = true
+}
+
+variable "runtime" {
+  description = "Where ADX's containers run. \"ecs\": ECS on Fargate, in an account dedicated to ADX. \"eks\": ADX's Helm chart, in your own EKS cluster (eks)."
+  type        = string
+  default     = "ecs"
+
+  validation {
+    condition     = contains(["ecs", "eks"], var.runtime)
+    error_message = "runtime must be \"ecs\" or \"eks\"."
+  }
+}
+
+variable "eks" {
+  description = <<-EOT
+    With runtime = "eks": your cluster, and how ADX reaches it.
+      cluster_name: the EKS cluster, in this account and region. Its
+        authentication mode must allow access entries (API or
+        API_AND_CONFIG_MAP), and the EKS Pod Identity Agent add-on must run.
+      namespace: ADX's namespace, as adx-k8s-bootstrap's namespace.
+      manager_group: the Kubernetes group adx-manager's access entry puts it
+        in, as adx-k8s-bootstrap's manager_group.
+      pull_mode: create no access entry, so Dosu can't reach the cluster:
+        your own Argo CD or Flux installs the chart, and Dosu manages only
+        the cloud resources.
+      oidc_provider_arn: the cluster's IAM OIDC provider. With it, the
+        External Secrets Operator reads ADX's secrets as the ServiceAccount
+        adx-secrets in ADX's namespace only (IRSA). Recommended.
+      external_secrets_controller_role_arn: without an OIDC provider, the
+        role your External Secrets Operator's controller runs as. It may
+        then assume adx-secrets, from any SecretStore in the cluster: only
+        your cluster's admins can make one elsewhere.
+    Neither of the last two: no adx-secrets role, for
+    adx-k8s-bootstrap's secrets_provider = "kubernetes", with pull_mode:
+    Dosu's app stack installs the chart with External Secrets only.
+      domain: ADX's domain. adx-manager may change Route 53 records only
+        for it and the names under it (the certificate's validation
+        records). Null: none, so ADX's DNS is yours.
+  EOT
+  type = object({
+    cluster_name                         = string
+    namespace                            = optional(string, "adx")
+    manager_group                        = optional(string, "adx:manager")
+    pull_mode                            = optional(bool, false)
+    oidc_provider_arn                    = optional(string)
+    external_secrets_controller_role_arn = optional(string)
+    domain                               = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = var.eks == null || can(regex("^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$", var.eks.cluster_name))
+    error_message = "eks.cluster_name must be an EKS cluster name."
+  }
+  validation {
+    condition     = var.eks == null || can(regex("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", var.eks.namespace))
+    error_message = "eks.namespace must be a DNS label."
+  }
+  validation {
+    condition     = var.eks == null || try(var.eks.oidc_provider_arn == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/.+$", var.eks.oidc_provider_arn)), false)
+    error_message = "eks.oidc_provider_arn must be an IAM OIDC provider ARN, arn:aws:iam::ACCOUNT:oidc-provider/oidc.eks.REGION.amazonaws.com/id/ID."
+  }
+  validation {
+    condition     = var.eks == null || try(var.eks.external_secrets_controller_role_arn == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.eks.external_secrets_controller_role_arn)), false)
+    error_message = "eks.external_secrets_controller_role_arn must be an IAM role ARN."
+  }
+  validation {
+    condition     = var.eks == null || try(var.eks.domain == null || can(regex("^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$", var.eks.domain)), false)
+    error_message = "eks.domain must be a lowercase domain name, such as adx.example.com."
+  }
+  validation {
+    condition     = var.eks == null || try(var.eks.oidc_provider_arn == null || var.eks.external_secrets_controller_role_arn == null, false)
+    error_message = "Set eks.oidc_provider_arn or eks.external_secrets_controller_role_arn, not both."
+  }
+}
+
+variable "create_kms_key" {
+  description = "Create a customer managed KMS key for ADX (alias/adx, rotated yearly). It encrypts the state bucket, RDS, the session bucket, the secrets and EFS. Leave false to use kms_key_arn, or neither for AWS managed keys."
+  type        = bool
+  default     = false
+}
+
+variable "kms_key_arn" {
+  description = "Your own KMS key, in the region, as an ARN. Its key policy must let IAM policies in this account grant its use (the default key policy does): the bootstrap grants adx-manager and the runtime roles what they need. Null for none, or with create_kms_key."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_key_arn == null || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+$", var.kms_key_arn))
+    error_message = "kms_key_arn must be a KMS key ARN, arn:aws:kms:REGION:ACCOUNT:key/ID."
+  }
+}
+
+variable "state_bucket_name" {
+  description = "Name of the bucket for ADX's OpenTofu state. Defaults to adx-tofu-state-ACCOUNT-REGION."
+  type        = string
+  default     = null
+}
+
+variable "session_bucket_name" {
+  description = "Name of the bucket seshi stores sessions in. The base module creates it; the bootstrap grants seshi and seshi-worker access to this name only. Defaults to adx-sessions-ACCOUNT-REGION."
+  type        = string
+  default     = null
+}
+
+variable "search_bucket_name" {
+  description = "Name of the bucket seshi stores its LanceDB search index in. The base module creates it; the bootstrap grants seshi and seshi-sql read access and seshi-worker write access to this name only. Defaults to adx-search-ACCOUNT-REGION."
+  type        = string
+  default     = null
+}
+
+variable "extra_secrets" {
+  description = "More secrets for ADX's workloads, by the environment variable they fill, with a description. The bootstrap creates them empty, like the LLM keys, and you add their values."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for env in keys(var.extra_secrets) : can(regex("^[A-Z][A-Z0-9_]*$", env))])
+    error_message = "extra_secrets keys must be environment variable names: capital letters, digits and underscores."
+  }
+}
+
+variable "block_public_s3" {
+  description = "Turn on S3 Block Public Access for the whole account, so no bucket or object in it can be made public. adx-manager can't turn it off. Set to false only if your organization already sets it."
+  type        = bool
+  default     = true
+}
+
+variable "permissions_boundary_arn" {
+  description = "A permissions boundary to attach to every role the bootstrap creates, if your organization requires one. It must allow what the roles' policies grant."
+  type        = string
+  default     = null
+}
+
+variable "tags" {
+  description = "Tags for the resources the bootstrap creates."
+  type        = map(string)
+  default     = {}
+}

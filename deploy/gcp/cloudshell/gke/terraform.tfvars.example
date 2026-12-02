@@ -1,0 +1,31 @@
+# Copy to terraform.tfvars, then fill it from your environment report (H2)
+# and Dosu's kickoff (H1). No secrets go here: the bootstrap needs none.
+
+project_id       = "YOUR_PROJECT"
+region           = "us-central1"
+cluster_name     = "YOUR_CLUSTER"
+cluster_location = "us-central1" # its region, or zone if zonal
+
+dosu_service_account = "FROM_H1@….iam.gserviceaccount.com"
+
+# The nodes' service account (H2), so they can pull ADX's image. Leave it out
+# if they already can.
+# node_service_account = "PROJECT_NUMBER-compute@developer.gserviceaccount.com"
+
+# Binary Authorization. Setting the policy replaces your project's whole
+# policy, every cluster's rules in it. Leave it off unless H1 names Dosu's
+# attestors and your project has no policy of its own.
+binauthz_policy = false
+# binauthz_policy    = true
+# binauthz_attestors = ["projects/…/attestors/…"] # H1
+
+# image_repository = "REGISTRY/dosu-adx" # only if you mirror the image
+
+# A Shared VPC host project's subnets the cluster runs in (H2 warns if so).
+# shared_vpc_subnets = [{ project = "HOST_PROJECT", region = "us-central1", name = "SUBNET" }]
+
+# Your own CMEK key for ADX's data, or create_kms_key = true for one here.
+# kms_key_id = "projects/…/locations/…/keyRings/…/cryptoKeys/…"
+
+# namespace = "adx"
+# labels    = { team = "platform" }

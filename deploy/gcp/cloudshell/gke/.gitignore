@@ -1,0 +1,5 @@
+terraform.tfvars
+.terraform/
+*.out
+h*.txt
+adx-bootstrap.json

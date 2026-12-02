@@ -1,0 +1,63 @@
+# adx-eks-customer
+
+Everything you apply for ADX on EKS, in one apply, with your own admin
+credentials and cluster-admin:
+
+- [adx-aws-bootstrap](../adx-aws-bootstrap) with `runtime = "eks"` makes
+  `adx-manager` (the role Dosu assumes) and its EKS access entry. It also
+  makes the workloads' Pod Identity roles, the `adx-secrets` role for the
+  External Secrets Operator (IRSA), the secrets (empty), and the bucket for
+  Dosu's state. Its README says exactly what Dosu may and may not do.
+- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes ADX's
+  namespace and ServiceAccounts and `adx-manager`'s Role, in that namespace
+  only. It also makes the admission policies, the SecretStore and, on EKS
+  Auto Mode, the IngressClass `alb`.
+
+The second takes the first's `eks` output, so you pass nothing between them.
+To apply them separately, because the account's and the cluster's admins
+are different teams, use the two modules directly.
+
+```hcl
+provider "aws" {
+  region = "us-east-2"
+}
+
+data "aws_eks_cluster" "this" {
+  name = "prod"
+}
+
+provider "kubernetes" {
+  host                   = data.aws_eks_cluster.this.endpoint
+  cluster_ca_certificate = base64decode(data.aws_eks_cluster.this.certificate_authority[0].data)
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args        = ["eks", "get-token", "--cluster-name", "prod", "--region", "us-east-2"]
+  }
+}
+
+module "adx" {
+  source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=vX.Y.Z"
+
+  region        = "us-east-2"
+  dosu_role_arn = "arn:aws:iam::…:role/…" # from Dosu
+  external_id   = "…"                     # from Dosu
+
+  cluster_name      = "prod"
+  oidc_provider_arn = "arn:aws:iam::…:oidc-provider/oidc.eks.us-east-2.amazonaws.com/id/…"
+  domain            = "adx.example.com"
+  eks_auto_mode     = true
+}
+
+output "bootstrap" {
+  value = module.adx.bootstrap
+}
+```
+
+Send Dosu the `bootstrap` output (`deploy/aws/scripts/eks-preflight.sh after`
+writes it as `adx-bootstrap.json`). It holds ARNs and names, no secret
+values. Then fill the secrets its `provided_secrets` lists.
+
+`block_public_s3` is off here, unlike in adx-aws-bootstrap, since a cluster's
+account is seldom ADX's alone. `dosu_access = false` ends Dosu's access as
+there.
