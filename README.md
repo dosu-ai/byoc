@@ -4,7 +4,7 @@ Everything you need to run Dosu ADX in your own cloud account (Bring Your Own
 Cloud). You apply these modules and scripts with your own credentials, so you
 stay in control of what Dosu can access.
 
-This repository matches **ADX v0.28.2**. Dosu publishes it automatically
+This repository matches **ADX v0.28.3**. Dosu publishes it automatically
 with each release, so please don't open pull requests here: any changes would
 be replaced by the next release. If something looks wrong or you need help,
 contact your Dosu team.
@@ -49,7 +49,7 @@ Runs ADX in your existing GKE cluster.
   access) and [adx-k8s-bootstrap](deploy/k8s/modules/adx-k8s-bootstrap)
   (cluster access)
 - Preflight: [deploy/gcp/scripts/gke-preflight.sh](deploy/gcp/scripts/gke-preflight.sh)
-- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.28.2&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.28.3&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/gke/tutorial.md))
 
 ### Google Cloud: Cloud Run
@@ -59,7 +59,7 @@ Runs ADX on Cloud Run in your Google Cloud project.
 - Guide: [deploy/gcp/docs/cloudrun/byoc/customer-agent.md](deploy/gcp/docs/cloudrun/byoc/customer-agent.md)
 - Module: [adx-gcp-bootstrap](deploy/gcp/modules/adx-gcp-bootstrap)
 - Preflight: [deploy/gcp/scripts/cloudrun-preflight.sh](deploy/gcp/scripts/cloudrun-preflight.sh)
-- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.28.2&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.28.3&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/cloudrun/tutorial.md))
 
 ## Other ways to deploy
@@ -78,18 +78,18 @@ Reference the module for your platform at this release's tag:
 
 ```hcl
 # AWS: ECS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=v0.28.2"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=v0.28.3"
 # AWS: EKS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=v0.28.2"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=v0.28.3"
 # Google Cloud: GKE
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=v0.28.2"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=v0.28.3"
 # Google Cloud: Cloud Run
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gcp-bootstrap?ref=v0.28.2"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gcp-bootstrap?ref=v0.28.3"
 ```
 
 ## Verify the image
 
-The ADX image for this release is `ghcr.io/dosu-ai/dosu-adx:0.28.2`. It is
+The ADX image for this release is `ghcr.io/dosu-ai/dosu-adx:0.28.3`. It is
 signed with cosign, so you can confirm it was built by Dosu's release
 workflow:
 
