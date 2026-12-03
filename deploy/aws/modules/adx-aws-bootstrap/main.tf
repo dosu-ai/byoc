@@ -82,7 +82,8 @@ resource "aws_iam_role" "manager" {
 # What adx-manager may do (permissions.tf), one managed policy per group:
 # a managed policy holds at most 6,144 characters.
 resource "aws_iam_policy" "manager" {
-  for_each = local.manager_policies
+  # IAM refuses a policy with no statements: on EKS in pull mode, compute has none.
+  for_each = { for name, statements in local.manager_policies : name => statements if length(statements) > 0 }
 
   name        = "adx-manager-${each.key}"
   description = "What Dosu may do to run ADX: ${each.key}. Created by adx-aws-bootstrap; see permissions.tf there."

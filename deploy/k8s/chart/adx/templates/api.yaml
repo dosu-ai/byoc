@@ -7,6 +7,8 @@ metadata:
   name: adx-api
   labels:
     {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
 spec:
   {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
   {{- if le (int .Values.api.maxReplicas) (int .Values.api.replicas) }}

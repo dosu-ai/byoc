@@ -54,6 +54,13 @@ resource "kubernetes_manifest" "external_secret_policy" {
           expression = "!has(object.spec.target) || !has(object.spec.target.template)"
           message    = "No target.template: it can copy other Secrets into ADX's."
         },
+        {
+          # A generic target writes the secrets into another kind of object
+          # (a ConfigMap, any custom resource), where Secret RBAC and
+          # encryption at rest don't reach them.
+          expression = "!has(object.spec.target) || !has(object.spec.target.manifest)"
+          message    = "No target.manifest: ADX's secrets go only into Secrets."
+        },
       ]
     }
   }

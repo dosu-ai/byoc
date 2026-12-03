@@ -17,6 +17,7 @@ module "aws" {
     cluster_name      = var.cluster_name
     oidc_provider_arn = var.oidc_provider_arn
     domain            = var.domain
+    pull_mode         = var.pull_mode
   }
 
   create_kms_key           = var.create_kms_key

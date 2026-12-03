@@ -40,6 +40,12 @@ variable "eks_auto_mode" {
   type        = bool
 }
 
+variable "pull_mode" {
+  description = "Your own Argo CD or Flux installs the ADX Helm chart. When true, adx-manager gets no EKS access entry and no Kubernetes Role/RoleBinding in the cluster."
+  type        = bool
+  default     = false
+}
+
 variable "image_repository" {
   description = "The only repository ADX's pods may run images from: Dosu's, 961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx, or your mirror of it, without a tag."
   type        = string

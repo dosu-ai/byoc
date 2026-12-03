@@ -58,6 +58,17 @@ Send Dosu the `bootstrap` output (`deploy/aws/scripts/eks-preflight.sh after`
 writes it as `adx-bootstrap.json`). It holds ARNs and names, no secret
 values. Then fill the secrets its `provided_secrets` lists.
 
+## Pull mode
+
+`pull_mode = true` is for clusters where your own Argo CD or Flux installs
+the chart: `adx-manager` then gets no EKS access entry and no
+`eks:DescribeCluster`, and the Kubernetes bootstrap gives it no Role. Dosu
+still writes `ADX_LICENSE_KEY` and runs the AWS stacks; the app stack
+installs nothing in the cluster, so you install the chart from
+[dosu-ai/byoc](https://github.com/dosu-ai/byoc) as
+[its README](../../../k8s/chart/adx/README.md#installing-with-argo-cd)
+shows, and make the DNS record and alarms yourself.
+
 `block_public_s3` is off here, unlike in adx-aws-bootstrap, since a cluster's
 account is seldom ADX's alone. `dosu_access = false` ends Dosu's access as
 there.

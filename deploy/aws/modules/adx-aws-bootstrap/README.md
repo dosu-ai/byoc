@@ -63,10 +63,10 @@ CloudFormation template.
 With `runtime = "eks"`, ADX runs as a Helm chart in an EKS cluster of yours,
 in the same account, instead of on ECS. The account then needn't be ADX's
 alone: `adx-manager` gets no ECS, Lambda, EFS or VPC creation, and
-`eks:DescribeCluster` on your cluster only. It may make security groups, RDS
-resources and ACM certificates only tagged `managed-by = adx`, and change or
-delete only those, so not your cluster's or another team's; it reads the
-rest. It may change Route 53 records only for `eks.domain` and the names
+`eks:DescribeCluster` on your cluster only (none in pull mode). It may make
+security groups, RDS resources and ACM certificates only tagged
+`managed-by = adx`, and change or delete only those, so not your cluster's
+or another team's; it reads the rest. It may change Route 53 records only for `eks.domain` and the names
 under it (the certificate's validation records), and none without it. Its
 buckets, alarms and log groups are named `adx-*`. The module also creates:
 

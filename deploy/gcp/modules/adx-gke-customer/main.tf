@@ -25,6 +25,7 @@ module "gcp" {
     cluster_name         = var.cluster_name
     cluster_location     = var.cluster_location
     namespace            = var.namespace
+    pull_mode            = var.pull_mode
     node_service_account = var.node_service_account
   }
 

@@ -9,6 +9,8 @@ metadata:
     {{- include "adx.labels" $ | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
+    {{- /* With its pods: a claim that binds on first use stays Pending until then. */}}
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
 spec:
   accessModes: [ReadWriteMany]
   {{- with .storageClass }}

@@ -16,7 +16,7 @@ under. The chart creates none of them, and holds no secret values.
 | worker (DBOS) | Deployment, `Recreate` | 1 | none |
 | seshi (`--roles api`) | Deployment + HPA | 1..3 | 7200 |
 | seshi-worker (`--roles worker`) | StatefulSet: never two | 1 | 7200 |
-| init, migrate | `pre-install`/`pre-upgrade` hooks, in that order | | |
+| init, the ExternalSecrets, migrate | `pre-install`/`pre-upgrade` hooks, in that order | | |
 | seshi-tokens | Job, named for what it runs | | |
 | first-admin | suspended CronJob, run by hand | | |
 
@@ -86,7 +86,7 @@ spec:
     namespace: adx            # adx-k8s-bootstrap's; don't let Argo CD create it
   sources:
     - repoURL: https://github.com/dosu-ai/byoc
-      targetRevision: v0.20.3   # the release, with the same image.digest
+      targetRevision: vX.Y.Z    # a release with the chart (v0.24.0 or later), and its image.digest
       path: deploy/k8s/chart/adx
       helm:
         releaseName: adx
@@ -98,21 +98,37 @@ spec:
       ref: values
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    # Self-heal doesn't run a failed sync of the same revision again; this does.
+    retry: { limit: 5, backoff: { duration: 30s, factor: 2, maxDuration: 5m } }
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
 ```
 
 What to know:
 
-- Argo CD runs Helm's hooks as its own: the ExternalSecrets, `adx-init` and
-  `adx-migrate` are PreSync hooks, in that order (hook weights become waves),
-  and `adx-first-admin-named` is PostSync. Argo CD runs PreSync hooks on
-  every sync, self-heal included: both jobs change nothing that exists.
-  `adx-seshi-tokens-*` is a Sync hook, so Argo CD doesn't flag it Missing
-  when its TTL removes it; it too runs on every sync, and makes only the
-  tokens `adx-seshi-tokens` lacks.
-- No secret goes in Git. On GKE and EKS the External Secrets Operator copies
-  them from the cloud's store, where Dosu writes `ADX_LICENSE_KEY`. With
-  `secrets.provider: kubernetes`, create `adx-secrets` out of band, or with
-  your own sealed-secrets or SOPS tooling.
+- Argo CD runs Helm's hooks as its own, hook weights becoming waves. In
+  PreSync: `adx-init` (-20) writes the generated secrets to the store,
+  `ExternalSecret/adx-secrets` (-10) copies them, and `adx-migrate` (-5)
+  reads `POSTGRES_PASSWORD`. Argo CD waits for each to be healthy, so the
+  ExternalSecret's first sync finds every secret. The Sync phase has its
+  own waves, from `argocd.argoproj.io/sync-wave` annotations Helm ignores:
+  everything else, seshi included (0); the `adx-seshi-tokens-*` job (1),
+  which waits for seshi and makes the tokens; `ExternalSecret/adx-seshi-tokens`
+  (2), a Sync hook in Argo CD though a pre-install hook in Helm; then
+  `adx-api`, `adx-worker`, the api's HPA and PDB, and the `adx-data` claim
+  (3). `adx-first-admin-named` is PostSync. Argo CD runs every hook on every
+  sync, self-heal included. None of them replaces what exists.
+- With External Secrets, the store must hold what only you and Dosu can
+  give before the first sync, or `ExternalSecret/adx-secrets` fails and the
+  sync with it: Dosu
+  writes `ADX_LICENSE_KEY`; you add versions to `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY` and `GOOGLE_CLIENT_SECRET`, plus
+  `OPENAI_EMBEDDING_API_KEY` with `separateEmbeddingKey` and
+  `POSTGRES_PASSWORD` with `database.passwordMode: provided`. The
+  bootstrap's outputs name each one in Secret Manager or Secrets Manager.
+- No secret goes in Git. With `secrets.provider: kubernetes`, create
+  `adx-secrets` out of band, or with your own sealed-secrets or SOPS tooling.
 - A release is two things that move together: the mirror's tag and
   `image.digest` (the admission policies admit images only by digest).
   Dosu's upgrades reach the cluster only when you commit both, and a
@@ -163,6 +179,56 @@ On EKS:
 
 `deploy/k8s/tests/chart-argocd/chart_argocd.sh` installs the chart this way
 on kind.
+
+### Moving a push-mode install to pull mode
+
+Hand the release to Argo CD before taking Dosu's access away, or the app
+stack uninstalls it:
+
+1. Remove the release from the app stack's state, so the next apply doesn't
+   destroy it: `tofu state list | grep helm_release`, then `tofu state rm`
+   that address. On EKS the app stack's DNS record and alarms go with the
+   release in pull mode (the stack makes nothing for the cluster): remove
+   them from its state too and keep them yourself, or make your own.
+2. Point the Application at the same release and values. On GKE those are
+   the app stack's `chart_values`; on EKS start from
+   `examples/values-eks.yaml`. Argo CD takes over the resources Helm made,
+   labelled for the release `adx` as they are.
+3. Delete Helm's record of the release, so nobody uninstalls it by mistake:
+   `kubectl -n adx delete configmap -l owner=helm,name=adx`.
+4. Apply the bootstrap with `pull_mode` (`gke.pull_mode` on GKE) to revoke
+   `adx-manager`'s access to the cluster.
+
+## Secrets that change
+
+Pods read their Secrets as environment variables when they start, so a
+changed value reaches a pod only when it restarts. The ExternalSecrets copy
+the store every `secrets.externalSecrets.refreshInterval` (an hour by
+default), and again at once when one is made, which Helm and Argo CD do on
+each upgrade or sync.
+
+- A new database password (`database.passwordMode: managed`): add the
+  version in the store, then sync or upgrade. `adx-init` sets the database
+  to it, and pods still running with the old one can't open new connections
+  until they restart:
+  `kubectl -n adx rollout restart deployment`, then the same for
+  `statefulset`.
+- A key you provide, or a seshi token you replaced (the seshi-tokens job
+  makes only the ones that are missing): wait until the ExternalSecret shows
+  a sync after the change (`kubectl -n adx get externalsecret`), then restart
+  what reads it, `adx-api` and `adx-worker` for the seshi tokens.
+
+## Removing it
+
+`helm uninstall` leaves hooks, and the chart's ExternalSecrets are hooks
+that Helm keeps besides (`helm.sh/resource-policy: keep`). Their Secrets
+outlive them (`deletionPolicy: Retain`). After uninstalling, or before
+switching `secrets.provider`, delete them yourself:
+
+```sh
+kubectl -n adx delete externalsecret adx-secrets adx-seshi-tokens --ignore-not-found
+kubectl -n adx delete secret adx-secrets adx-seshi-tokens --ignore-not-found
+```
 
 ## Testing
 

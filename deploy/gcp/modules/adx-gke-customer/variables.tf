@@ -35,6 +35,12 @@ variable "namespace" {
   default     = "adx"
 }
 
+variable "pull_mode" {
+  description = "Your own Argo CD or Flux installs the ADX Helm chart. When true, adx-manager gets no cluster viewer IAM role and no Kubernetes Role/RoleBinding in the cluster."
+  type        = bool
+  default     = false
+}
+
 variable "node_service_account" {
   description = "The service account the cluster's nodes run as. It may then pull from ADX's image repositories (adx-*) in this project and region, and read nothing else in Artifact Registry. A mirror elsewhere (another project, region or multi-region) needs its own grant. Null if the nodes can already pull."
   type        = string

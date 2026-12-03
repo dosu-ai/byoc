@@ -121,3 +121,18 @@ run "own_policy_mirror_and_deny" {
 run "plans_before_the_accounts_exist" {
   command = plan
 }
+
+run "pull_mode_gives_no_cluster_access" {
+  command = apply
+
+  variables {
+    binauthz_policy    = false
+    binauthz_attestors = []
+    pull_mode          = true
+  }
+
+  assert {
+    condition     = output.bootstrap.gke.pull_mode && output.bootstrap.gke.manager_user == null
+    error_message = "In pull_mode, adx-manager must get no cluster viewer grant and no Kubernetes manager_user."
+  }
+}

@@ -51,6 +51,15 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "adx.secret" -}}adx-secrets{{- end }}
 {{- define "adx.seshiTokenSecret" -}}adx-seshi-tokens{{- end }}
 
+{{/* Argo CD's sync waves for the Sync phase (Helm ignores them). Everything
+else is in wave 0, seshi included. The seshi-tokens job runs once seshi is
+ready, the ExternalSecret that copies its tokens comes next, when every token
+exists (so its first sync succeeds), and the api and worker, which can't get
+ready without the tokens, come last, with the claim they mount. */}}
+{{- define "adx.syncWave" -}}
+{{- get (dict "seshi-tokens" "1" "seshi-tokens-secret" "2" "backend" "3") . -}}
+{{- end }}
+
 {{- define "adx.seshiTokenKeys" -}}
 {{- list "ADX_SESHI_ADMIN_TOKEN" "ADX_SESHI_SERVICE_TOKEN" "ADX_SESHI_SQL_TOKEN" | toJson -}}
 {{- end }}

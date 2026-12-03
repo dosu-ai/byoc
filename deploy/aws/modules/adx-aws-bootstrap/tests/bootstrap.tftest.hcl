@@ -706,6 +706,16 @@ run "eks_pull_mode" {
     condition     = length(aws_eks_access_entry.manager) == 0 && length(aws_iam_role.secrets) == 0 && output.eks.secret_store_provider == null
     error_message = "Pull mode with Kubernetes Secrets needs no access entry and no adx-secrets."
   }
+
+  assert {
+    condition     = !contains(local.allow_actions, "eks:DescribeCluster")
+    error_message = "In pull mode adx-manager can't describe the cluster."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_iam_policy.manager), "compute")
+    error_message = "With no statements left, adx-manager-compute isn't made: IAM refuses an empty policy."
+  }
 }
 
 run "rejects_eks_without_a_cluster" {

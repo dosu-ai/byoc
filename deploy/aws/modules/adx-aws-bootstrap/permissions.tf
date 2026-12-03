@@ -231,13 +231,14 @@ locals {
       ] : s if !local.eks], [for s in [
       {
         # The cluster's endpoint and certificate, to reach its API as the
-        # access entry's user. Not the cluster's settings.
+        # access entry's user. Not the cluster's settings. In pull mode there
+        # is no access entry, so no reason to find the cluster either.
         Sid      = "Cluster"
         Effect   = "Allow"
         Action   = ["eks:DescribeCluster"]
         Resource = local.eks_cluster
       },
-    ] : s if local.eks])
+    ] : s if local.eks && !try(var.eks.pull_mode, false)])
 
     # RDS and EFS. Connecting to the database, exporting it, sharing its
     # snapshots and reading its log files are denied; so is mounting EFS.

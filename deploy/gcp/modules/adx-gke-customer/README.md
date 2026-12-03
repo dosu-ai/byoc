@@ -72,6 +72,17 @@ https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://git
 
 The configuration it applies is [deploy/gcp/cloudshell/gke](../../cloudshell/gke).
 
+## Pull mode
+
+`pull_mode = true` is for clusters where your own Argo CD or Flux installs
+the chart: `adx-manager` then gets no IAM role on the cluster and the
+Kubernetes bootstrap gives it no Role. Dosu still writes `ADX_LICENSE_KEY`
+and runs the GCP stacks; the app stack installs nothing in the cluster and
+outputs `chart_values` instead, for the Application
+[the chart's README](../../../k8s/chart/adx/README.md#installing-with-argo-cd)
+shows. The Cloud Shell tutorial applies push mode only: for pull mode, use
+this module as above.
+
 ## Binary Authorization
 
 By default the bootstrap sets the project's Binary Authorization policy to

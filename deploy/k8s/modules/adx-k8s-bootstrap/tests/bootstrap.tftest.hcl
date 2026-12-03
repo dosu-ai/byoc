@@ -156,6 +156,11 @@ run "external_secrets" {
   }
 
   assert {
+    condition     = contains([for v in kubernetes_manifest.external_secret_policy[0].manifest.spec.validations : v.expression], "!has(object.spec.target) || !has(object.spec.target.manifest)")
+    error_message = "The ExternalSecret policy refuses generic targets (target.manifest)."
+  }
+
+  assert {
     condition     = alltrue([for r in kubernetes_role_v1.job["adx-migrate"].rule : !contains(r.resources, "secrets") && toset(r.resource_names) == toset(["adx-secrets"]) && toset(r.verbs) == toset(["get", "patch"])])
     error_message = "In external-secrets mode, init may only ask adx-secrets' ExternalSecret to sync."
   }

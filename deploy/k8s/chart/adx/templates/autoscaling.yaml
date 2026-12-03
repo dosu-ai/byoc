@@ -16,6 +16,10 @@ metadata:
   name: {{ .name }}
   labels:
     {{- include "adx.componentLabels" $c | nindent 4 }}
+  {{- if eq .component "api" }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
+  {{- end }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
@@ -37,6 +41,10 @@ metadata:
   name: {{ .name }}
   labels:
     {{- include "adx.componentLabels" $c | nindent 4 }}
+  {{- if eq .component "api" }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
+  {{- end }}
 spec:
   maxUnavailable: 1
   selector:

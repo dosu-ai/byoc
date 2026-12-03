@@ -8,6 +8,8 @@ metadata:
   name: adx-worker
   labels:
     {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
 spec:
   replicas: 1
   revisionHistoryLimit: 3

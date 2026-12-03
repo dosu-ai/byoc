@@ -132,3 +132,16 @@ run "revokes_dosu" {
 run "plans_before_the_roles_exist" {
   command = plan
 }
+
+run "pull_mode_gives_no_cluster_access" {
+  command = apply
+
+  variables {
+    pull_mode = true
+  }
+
+  assert {
+    condition     = output.bootstrap.eks.pull_mode && output.bootstrap.eks.manager_group == null
+    error_message = "In pull_mode, adx-manager must get no EKS access entry and no Kubernetes manager_group."
+  }
+}
