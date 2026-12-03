@@ -1,0 +1,46 @@
+{{- /* HPAs on CPU, and PDBs, for the stateless workloads. */ -}}
+{{- $scaled := list
+  (dict "name" "adx-gateway" "component" "gateway" "min" .Values.gateway.replicas "max" .Values.gateway.maxReplicas)
+  (dict "name" "adx-dashboard" "component" "dashboard" "min" .Values.dashboard.replicas "max" .Values.dashboard.maxReplicas)
+  (dict "name" "adx-api" "component" "api" "min" .Values.api.replicas "max" .Values.api.maxReplicas)
+  (dict "name" "adx-auth" "component" "auth" "min" .Values.auth.replicas "max" .Values.auth.maxReplicas)
+  (dict "name" "adx-seshi" "component" "seshi" "min" .Values.seshiApi.replicas "max" .Values.seshiApi.maxReplicas)
+-}}
+{{- range $scaled }}
+{{- $c := dict "ctx" $ "component" .component }}
+{{- if gt (int .max) (int .min) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .name }}
+  minReplicas: {{ .min }}
+  maxReplicas: {{ .max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }
+{{- end }}
+{{- if gt (int .min) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+{{- end }}
+{{- end }}

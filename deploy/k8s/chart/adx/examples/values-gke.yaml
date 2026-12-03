@@ -1,0 +1,132 @@
+# ADX on GKE: Cloud SQL and Secret Manager from adx-gcp-bootstrap and the base
+# module, Workload Identity for the identities that call Google's APIs, and a
+# GKE Gateway in front with the base module's address, certificate map,
+# Cloud Armor and SSL policies. Replace every <...>. Dosu's app stack
+# (deploy/gcp/modules/gke) fills these same values from the platform; use
+# this file to install by hand or from your own Argo CD or Flux (pull mode).
+url: https://adx.example.com
+image:
+  # The base module's Artifact Registry repository, which proxies ghcr.io.
+  repository: <region>-docker.pkg.dev/<project>/adx-images/dosu-ai/dosu-adx
+  digest: sha256:<the release's digest>
+
+database:
+  host: <the base module's Cloud SQL private IP>
+  passwordMode: managed
+  instance: <project>:<region>:adx-postgres
+
+secrets:
+  provider: external-secrets
+  externalSecrets:
+    cloud: gcp
+    # The base module's secret_names output, one per variable.
+    names:
+      POSTGRES_PASSWORD: projects/<project>/secrets/adx-postgres-password
+      JWT_SECRET: projects/<project>/secrets/adx-jwt-secret
+      GOTRUE_JWT_KEYS: projects/<project>/secrets/adx-gotrue-jwt-keys
+      SUPABASE_API_KEY: projects/<project>/secrets/adx-supabase-api-key
+      SUPABASE_PUBLISHABLE_KEY: projects/<project>/secrets/adx-supabase-publishable-key
+      LOCAL_TOKEN_ENCRYPTION_KEY: projects/<project>/secrets/adx-local-token-encryption-key
+      SUPABASE_AUTH_ADMIN_PASSWORD: projects/<project>/secrets/adx-supabase-auth-admin-password
+      ADX_SESHI_ADMIN_TOKEN: projects/<project>/secrets/adx-seshi-admin-token
+      ADX_SESHI_SERVICE_TOKEN: projects/<project>/secrets/adx-seshi-service-token
+      ADX_SESHI_SQL_TOKEN: projects/<project>/secrets/adx-seshi-sql-token
+      ADX_INSTALLATION_ID: projects/<project>/secrets/adx-installation-id
+      ADX_SEALING_KEY: projects/<project>/secrets/adx-sealing-key
+      OPENAI_API_KEY: projects/<project>/secrets/adx-openai-api-key
+      ANTHROPIC_API_KEY: projects/<project>/secrets/adx-anthropic-api-key
+      ADX_LICENSE_KEY: projects/<project>/secrets/adx-license-key
+      OPENAI_EMBEDDING_API_KEY: projects/<project>/secrets/adx-openai-embedding-api-key
+      GOOGLE_CLIENT_SECRET: projects/<project>/secrets/adx-google-client-secret
+
+googleClientId: <the OAuth client's ID>.apps.googleusercontent.com
+
+seshi:
+  storeUrl: gs://<session bucket>/seshi
+  searchUri: gs://<search bucket>/search
+  sqlStorage: |
+    impersonate_service_account = "adx-seshi-sql@<project>.iam.gserviceaccount.com"
+
+# /data shared by the api and the worker, on Filestore through GKE's CSI
+# driver. Leave out for each pod's own emptyDir.
+persistence:
+  data:
+    shared: true
+    storageClass: standard-rwx
+
+ingress:
+  enabled: false
+
+# As deploy/gcp/modules/gke sets them, which installs this chart on GKE.
+httpRoute:
+  enabled: true
+  gateway:
+    create: true
+    className: gke-l7-global-external-managed
+    annotations:
+      networking.gke.io/certmap: adx
+    addresses:
+      - { type: NamedAddress, value: adx-lb }
+
+# The gateway's health check, timeout, Cloud Armor and TLS policy, from the
+# base module's names. adx-k8s-bootstrap's extra_manager_rules allows them.
+extraObjects:
+  - apiVersion: networking.gke.io/v1
+    kind: HealthCheckPolicy
+    metadata:
+      name: adx-gateway
+    spec:
+      default:
+        config:
+          type: HTTP
+          httpHealthCheck:
+            port: 9180
+            requestPath: /healthz
+      targetRef:
+        group: ""
+        kind: Service
+        name: adx-gateway
+  - apiVersion: networking.gke.io/v1
+    kind: GCPBackendPolicy
+    metadata:
+      name: adx-gateway
+    spec:
+      default:
+        timeoutSec: 300
+        securityPolicy: adx
+        logging:
+          enabled: true
+          sampleRate: 1000000
+      targetRef:
+        group: ""
+        kind: Service
+        name: adx-gateway
+  - apiVersion: networking.gke.io/v1
+    kind: GCPGatewayPolicy
+    metadata:
+      name: adx
+    spec:
+      default:
+        sslPolicy: adx
+      targetRef:
+        group: gateway.networking.k8s.io
+        kind: Gateway
+        name: adx
+
+gateway:
+  # Google's front ends, which the load balancer reaches pods from, and its
+  # address, which it adds to X-Forwarded-For.
+  trustedProxies: 35.191.0.0/16 130.211.0.0/22 <the base module's address>/32
+
+networkPolicy:
+  # Google's health checkers reach the gateway on 9180 (above), which the
+  # NetworkPolicies close to everyone not listed here.
+  metricsFrom:
+    - ipBlock: { cidr: 35.191.0.0/16 }
+    - ipBlock: { cidr: 130.211.0.0/22 }
+  # And only they reach the gateway (external Gateway), so nothing in the
+  # cluster or the VPC gets round Cloud Armor. Drop for gke-l7-rilb, whose
+  # proxy-only subnet is in the VPC.
+  gatewayFrom:
+    - ipBlock: { cidr: 35.191.0.0/16 }
+    - ipBlock: { cidr: 130.211.0.0/22 }

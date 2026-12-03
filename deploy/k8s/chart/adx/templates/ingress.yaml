@@ -1,0 +1,32 @@
+{{- if .Values.ingress.enabled -}}
+# TLS ends here; everything goes to the gateway, which routes.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: adx
+  labels:
+    {{- include "adx.componentLabels" (dict "ctx" . "component" "gateway") | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ include "adx.host" $ | quote }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ include "adx.host" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: adx-gateway
+                port: { name: http }
+{{- end }}

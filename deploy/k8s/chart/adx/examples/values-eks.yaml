@@ -1,0 +1,76 @@
+# ADX on EKS: RDS and Secrets Manager from adx-aws-bootstrap and the base
+# module, Pod Identity for the identities that call AWS, the AWS Load
+# Balancer Controller in front. Replace every <...>. Dosu's app stack
+# (deploy/aws/modules/eks) fills these same values from the platform; use
+# this file to install by hand or from your own Argo CD or Flux (pull mode).
+url: https://adx.example.com
+image:
+  repository: <account>.dkr.ecr.<region>.amazonaws.com/dosu-adx
+  digest: sha256:<the release's digest>
+
+cloudRegion: <region>
+
+database:
+  host: <the base module's RDS address>
+  passwordMode: managed
+  instance: <the RDS identifier>
+
+secrets:
+  provider: external-secrets
+  externalSecrets:
+    cloud: aws
+    # adx-aws-bootstrap's secret names (its secret_names output), one per variable.
+    names:
+      POSTGRES_PASSWORD: adx-postgres-password
+      JWT_SECRET: adx-jwt-secret
+      GOTRUE_JWT_KEYS: adx-gotrue-jwt-keys
+      SUPABASE_API_KEY: adx-supabase-api-key
+      SUPABASE_PUBLISHABLE_KEY: adx-supabase-publishable-key
+      LOCAL_TOKEN_ENCRYPTION_KEY: adx-local-token-encryption-key
+      SUPABASE_AUTH_ADMIN_PASSWORD: adx-supabase-auth-admin-password
+      ADX_SESHI_ADMIN_TOKEN: adx-seshi-admin-token
+      ADX_SESHI_SERVICE_TOKEN: adx-seshi-service-token
+      ADX_SESHI_SQL_TOKEN: adx-seshi-sql-token
+      ADX_INSTALLATION_ID: adx-installation-id
+      ADX_SEALING_KEY: adx-sealing-key
+      OPENAI_API_KEY: adx-openai-api-key
+      ANTHROPIC_API_KEY: adx-anthropic-api-key
+      ADX_LICENSE_KEY: adx-license-key
+      OPENAI_EMBEDDING_API_KEY: adx-openai-embedding-api-key
+      GOOGLE_CLIENT_SECRET: adx-google-client-secret
+
+googleClientId: <the OAuth client's ID>.apps.googleusercontent.com
+
+seshi:
+  storeUrl: s3://<session bucket>/seshi
+  region: <region>
+  searchUri: s3://<search bucket>/search
+  searchRegion: <region>
+  sqlStorage: |
+    role = { arn = "arn:aws:iam::<account>:role/adx-seshi-sql" }
+
+ingress:
+  enabled: true
+  className: alb
+  # As deploy/aws/modules/eks sets them, which installs this chart on EKS.
+  annotations:
+    alb.ingress.kubernetes.io/load-balancer-name: adx
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-Res-2021-06
+    alb.ingress.kubernetes.io/certificate-arn: <the ACM certificate's ARN>
+    alb.ingress.kubernetes.io/healthcheck-port: "9180"
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300,routing.http.drop_invalid_header_fields.enabled=true
+
+gateway:
+  # The VPC's CIDR: the ALB's addresses.
+  trustedProxies: 10.0.0.0/16
+
+networkPolicy:
+  # The ALB health-checks the gateway on 9180 (above), which the
+  # NetworkPolicies close to everyone not listed here.
+  metricsFrom:
+    - ipBlock: { cidr: 10.0.0.0/16 }

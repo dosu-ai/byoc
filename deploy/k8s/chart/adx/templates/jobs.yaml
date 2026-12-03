@@ -1,0 +1,89 @@
+{{- $secret := include "adx.secret" . -}}
+{{- if and (eq .Values.secrets.provider "kubernetes") (eq .Values.database.passwordMode "managed") -}}
+{{- fail "secrets.provider kubernetes needs database.passwordMode provided: put the postgres role's password in adx-secrets' POSTGRES_PASSWORD" -}}
+{{- end -}}
+{{- $init := dict "ctx" . "component" "init" "sa" "adx-migrate" "token" true -}}
+{{- $migrate := dict "ctx" . "component" "migrate" "sa" "adx-migrate" -}}
+# Before every install and upgrade, in order: init makes the generated
+# secrets the installation lacks and sets up the database's roles,
+# extensions and auth schema; migrate applies the migrations. Both can run
+# again: nothing that exists is replaced. A failed job fails the release and
+# is kept for its logs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adx-init
+  labels:
+    {{- include "adx.componentLabels" $init | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $init | nindent 8 }}
+    spec:
+      {{- include "adx.podCommon" $init | nindent 6 }}
+      # It writes Secrets (or asks ExternalSecrets to sync), so it gets a token.
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      containers:
+        - {{ include "adx.containerHead" $init | nindent 10 | trim }}
+          env:
+            {{- include "adx.jobEnv" . | nindent 12 }}
+            {{- include "adx.databaseEnv" . | nindent 12 }}
+            {{- with include "adx.cloudRegionEnv" . }}{{ . | trim | nindent 12 }}{{ end }}
+            - name: ADX_GENERATED_SECRETS
+              value: {{ include "adx.generatedSecrets" . | quote }}
+            - name: ADX_DB_PASSWORD_MODE
+              value: {{ .Values.database.passwordMode | quote }}
+            {{- if eq .Values.database.passwordMode "managed" }}
+            - name: ADX_DB_INSTANCE
+              value: {{ required "database.instance is required with passwordMode managed" .Values.database.instance | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.jobs.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adx-migrate
+  labels:
+    {{- include "adx.componentLabels" $migrate | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $migrate | nindent 8 }}
+    spec:
+      {{- include "adx.podCommon" $migrate | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - {{ include "adx.containerHead" $migrate | nindent 10 | trim }}
+          env:
+            {{- include "adx.databaseEnv" . | nindent 12 }}
+            {{- include "adx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "secret" $secret) | nindent 12 }}
+          resources:
+            {{- toYaml .Values.jobs.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

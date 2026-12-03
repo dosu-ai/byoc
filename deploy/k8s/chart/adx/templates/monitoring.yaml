@@ -1,0 +1,68 @@
+{{- if .Values.serviceMonitor.enabled }}
+# The gateway's metrics: every request ADX answers, by route and status.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: adx-gateway
+  labels:
+    {{- include "adx.componentLabels" (dict "ctx" . "component" "gateway") | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" (dict "ctx" . "component" "gateway") | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+{{- end }}
+{{- if .Values.prometheusRule.enabled }}
+---
+# What the ECS and Cloud Run modules alarm on, from kube-state-metrics and
+# the gateway's metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: adx
+  labels:
+    {{- include "adx.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: adx
+      rules:
+        - alert: ADXSeshiWorkerDown
+          expr: kube_statefulset_status_replicas_ready{namespace="{{ .Release.Namespace }}",statefulset="adx-seshi-worker"} < 1
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: seshi's indexer has had no ready pod for ten minutes.
+            description: >-
+              Search falls behind while it is down. A pod on a node that stopped
+              answering stays until the node is removed: check the node, and
+              never start a second worker.
+        - alert: ADXWorkloadUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}",deployment=~"adx-.*"} < 1
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{`{{ $labels.deployment }}`}} has had no available pod for ten minutes."
+        - alert: ADXJobFailed
+          expr: kube_job_failed{namespace="{{ .Release.Namespace }}",job_name=~"adx-(init|migrate|seshi-tokens).*",condition="true"} > 0
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: "The job {{`{{ $labels.job_name }}`}} failed. Its logs say why."
+        - alert: ADXGateway5xx
+          expr: |
+            sum(rate(caddy_http_request_duration_seconds_count{namespace="{{ .Release.Namespace }}",code=~"5.."}[5m]))
+              / sum(rate(caddy_http_request_duration_seconds_count{namespace="{{ .Release.Namespace }}"}[5m])) > 0.05
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: More than 5% of ADX's responses have been errors for ten minutes.
+{{- end }}

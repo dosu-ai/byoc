@@ -1,0 +1,48 @@
+{{- $c := dict "ctx" . "component" "first-admin" "sa" "adx-migrate" -}}
+{{- $secret := include "adx.secret" . -}}
+# Never runs on its own (suspended). Whoever sets the installation up runs
+# it once, then signs in with Google within ten minutes to become the first
+# admin:
+#   kubectl -n {{ .Release.Namespace }} create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)
+# With firstAdmin.email set, adx-first-admin-named does this after the
+# install instead, for that email and seven days.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: adx-first-admin
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            {{- include "adx.componentLabels" $c | nindent 12 }}
+        spec:
+          {{- include "adx.podCommon" $c | nindent 10 }}
+          restartPolicy: Never
+          containers:
+            - {{ include "adx.containerHead" $c | nindent 14 | trim }}
+              env:
+                {{- include "adx.databaseEnv" . | nindent 16 }}
+                {{- include "adx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "secret" $secret) | nindent 16 }}
+                {{- include "adx.secretEnv" (dict "name" "ADX_LICENSE_KEY" "secret" $secret) | nindent 16 }}
+              resources:
+                {{- toYaml .Values.jobs.resources | nindent 16 }}
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 256Mi

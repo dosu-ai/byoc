@@ -1,0 +1,11 @@
+apiVersion: v2
+name: adx
+description: ADX, Dosu's agent platform, in your own Kubernetes cluster. Apply adx-k8s-bootstrap first.
+type: application
+# The release workflow sets both to the ADX version it publishes.
+version: 0.24.0
+appVersion: 0.24.0
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/dosu-ai/dosu-adx
+sources:
+  - https://github.com/dosu-ai/dosu-adx/tree/main/deploy/k8s/chart/adx

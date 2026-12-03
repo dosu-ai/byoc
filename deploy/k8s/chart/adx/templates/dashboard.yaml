@@ -1,0 +1,71 @@
+{{- $c := dict "ctx" . "component" "dashboard" "sa" "adx-dashboard" -}}
+{{- $url := include "adx.url" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-dashboard
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
+  {{- if le (int .Values.dashboard.maxReplicas) (int .Values.dashboard.replicas) }}
+  replicas: {{ .Values.dashboard.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            # The dashboard's server calls the API directly, in the cluster.
+            - { name: DOSU_API_URL, value: "http://adx-api.{{ .Release.Namespace }}.svc:7001" }
+            - { name: SUPABASE_URL, value: {{ $url | quote }} }
+            # Google sign-in sends people back to /auth/callback here.
+            - { name: FRONTEND_APP_BASE_URL, value: {{ $url | quote }} }
+            - { name: SUPABASE_PUBLIC_URL, value: {{ $url | quote }} }
+            {{- include "adx.secretEnv" (dict "name" "SUPABASE_PUBLISHABLE_KEY" "secret" (include "adx.secret" .)) | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            # Next.js caches optimized images here.
+            - { name: cache, mountPath: /opt/adx/apps/dashboard/.next/cache }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: cache
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-dashboard
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: http }

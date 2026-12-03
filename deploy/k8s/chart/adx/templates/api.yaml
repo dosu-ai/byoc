@@ -1,0 +1,67 @@
+{{- $c := dict "ctx" . "component" "api" "sa" "adx-api" -}}
+# The API. Its pods wait for adx-seshi-tokens (the seshi-tokens job makes it):
+# the kubelet retries until the keys exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-api
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
+  {{- if le (int .Values.api.maxReplicas) (int .Values.api.replicas) }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.backendEnv" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 7001 }
+          startupProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 15
+            failureThreshold: 4
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        {{- include "adx.dataVolume" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-api
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 7001, targetPort: http }

@@ -1,0 +1,45 @@
+# ADX on any conformant cluster: a Postgres 17 with pgvector that is yours,
+# Kubernetes Secrets the jobs fill, S3-compatible storage with static keys,
+# and ingress-nginx with cert-manager in front. Replace every <...>.
+#
+# Before installing, make adx-secrets with what only you can give:
+#   kubectl -n adx create secret generic adx-secrets \
+#     --from-literal=POSTGRES_PASSWORD=... --from-literal=OPENAI_API_KEY=... \
+#     --from-literal=ANTHROPIC_API_KEY=... --from-literal=ADX_LICENSE_KEY=... \
+#     --from-literal=GOOGLE_CLIENT_SECRET=... \
+#     --from-literal=SESHI_S3_ACCESS_KEY_ID=... --from-literal=SESHI_S3_SECRET_ACCESS_KEY=...
+# The init job adds the generated keys. adx-k8s-bootstrap needs
+# extra_secret_keys for the two storage keys (seshi, seshi-worker, seshi-tokens).
+url: https://adx.example.com
+image:
+  repository: <your registry>/dosu-adx
+  digest: sha256:<the release's digest>
+
+database:
+  host: <postgres address>
+  sslmode: require
+  passwordMode: provided
+
+secrets:
+  provider: kubernetes
+
+googleClientId: <the OAuth client's ID>.apps.googleusercontent.com
+
+seshi:
+  storeUrl: s3://<bucket>/seshi
+  region: us-east-1
+  endpoint: https://<s3 endpoint>
+  staticKeys:
+    enabled: true
+
+persistence:
+  data:
+    shared: true
+    storageClass: <a ReadWriteMany class>
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: <issuer>
+  tlsSecretName: adx-tls

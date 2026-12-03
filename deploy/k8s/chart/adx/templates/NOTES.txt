@@ -1,0 +1,8 @@
+ADX is installing at {{ include "adx.url" . }}.
+
+The api and worker start once the seshi-tokens job has made adx-seshi-tokens:
+  kubectl -n {{ .Release.Namespace }} get pods,jobs
+
+Then, once, let the next Google sign-in become the first admin (within ten
+minutes of the job finishing):
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)

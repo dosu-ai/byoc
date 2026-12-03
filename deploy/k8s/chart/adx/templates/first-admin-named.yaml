@@ -1,0 +1,44 @@
+{{- with .Values.firstAdmin.email }}
+{{- $c := dict "ctx" $ "component" "first-admin" "sa" "adx-migrate" -}}
+{{- $secret := include "adx.secret" $ -}}
+# The deployment named the first admin (firstAdmin.email): after the install,
+# and after each upgrade until the organization exists, this opens the first
+# sign-in to that email alone, for seven days. Nobody runs a job by hand; the
+# first admin signs in at /auth/sign-in within the week. Once the
+# organization exists it does nothing and succeeds.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adx-first-admin-named
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.databaseEnv" $ | nindent 12 }}
+            {{- include "adx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "secret" $secret) | nindent 12 }}
+            {{- include "adx.secretEnv" (dict "name" "ADX_LICENSE_KEY" "secret" $secret) | nindent 12 }}
+            - name: ADX_FIRST_ADMIN_EMAIL
+              value: {{ . | lower | quote }}
+          resources:
+            {{- toYaml $.Values.jobs.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+{{- end }}

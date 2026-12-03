@@ -74,7 +74,9 @@ buckets, alarms and log groups are named `adx-*`. The module also creates:
   group `adx:manager` with no AWS access policy. What that group may do is
   [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap)'s Role, in ADX's
   namespace only. `pull_mode = true` creates none: your own Argo CD or Flux
-  installs the chart, and Dosu can't reach the cluster.
+  installs the chart, with the values Dosu's app stack outputs
+  (`chart_values`), and Dosu can't reach the cluster. See the chart's
+  [Installing with Argo CD](../../../k8s/chart/adx/README.md#installing-with-argo-cd).
 - **Pod Identity roles and associations** for the three workloads that call
   AWS (`adx-seshi`, `adx-seshi-worker`, `adx-migrate`), each trusted only for
   its own ServiceAccount, namespace and cluster through the session tags EKS
@@ -87,7 +89,8 @@ buckets, alarms and log groups are named `adx-*`. The module also creates:
   it, so any SecretStore in the cluster could name it: only your cluster's
   admins can make one outside ADX's namespace). With neither there is no
   `adx-secrets`, for Kubernetes Secrets you fill: use `pull_mode` then, as
-  Dosu's app stack installs the chart with External Secrets only.
+  Dosu's app stack installs the chart, and outputs its values, with External
+  Secrets only.
 
 ```hcl
 module "adx_bootstrap" {

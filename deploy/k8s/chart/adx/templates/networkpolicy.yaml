@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled -}}
+{{- $from := dict
+  "dashboard" (list "gateway")
+  "auth" (list "gateway")
+  "api" (list "gateway" "dashboard")
+  "seshi" (list "gateway" "api" "worker" "seshi-tokens")
+-}}
+{{- $ports := dict "dashboard" 3000 "auth" 9999 "api" 7001 "seshi" 7200 -}}
+# Ingress is denied in the namespace except as below. Egress stays open: the
+# LLM providers, GitHub and object storage are named by host, which a
+# NetworkPolicy can't express.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: adx-default-deny
+  labels:
+    {{- include "adx.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: adx-gateway
+  labels:
+    {{- include "adx.componentLabels" (dict "ctx" . "component" "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "adx.selectorLabels" (dict "ctx" . "component" "gateway") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080 }]
+      {{- with .Values.networkPolicy.gatewayFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- with .Values.networkPolicy.metricsFrom }}
+    - ports: [{ port: 9180 }]
+      from:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+{{- range $to := keys $from | sortAlpha }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: adx-{{ $to }}
+  labels:
+    {{- include "adx.componentLabels" (dict "ctx" $ "component" $to) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "adx.selectorLabels" (dict "ctx" $ "component" $to) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: {{ get $ports $to }} }]
+      from:
+        {{- range get $from $to }}
+        {{- include "adx.peer" (dict "ctx" $ "component" .) | nindent 8 }}
+        {{- end }}
+{{- end }}
+{{- end }}

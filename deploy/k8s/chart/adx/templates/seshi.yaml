@@ -1,0 +1,59 @@
+{{- $c := dict "ctx" . "component" "seshi" "sa" "adx-seshi" -}}
+# seshi's API (--roles api): stateless, as many as the HPA asks for.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-seshi
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
+  {{- if le (int .Values.seshiApi.maxReplicas) (int .Values.seshiApi.replicas) }}
+  replicas: {{ .Values.seshiApi.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      annotations:
+        checksum/seshi-config: {{ include "adx.seshiConfigHash" . }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.seshiEnv" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 7200 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+            failureThreshold: 4
+          resources:
+            {{- toYaml .Values.seshiApi.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "adx.seshiVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "adx.seshiVolumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-seshi
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 7200, targetPort: http }

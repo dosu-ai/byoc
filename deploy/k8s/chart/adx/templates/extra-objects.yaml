@@ -1,0 +1,8 @@
+{{- /* More objects, as the platform needs them: for example GKE's
+HealthCheckPolicy and GCPBackendPolicy for the gateway's Service. Each is
+rendered as a template, so it can use .Values. adx-manager may create only
+the kinds adx-k8s-bootstrap allows (extra_manager_rules). */ -}}
+{{- range .Values.extraObjects }}
+---
+{{ tpl (toYaml .) $ }}
+{{- end }}

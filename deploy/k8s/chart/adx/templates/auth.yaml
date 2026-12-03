@@ -1,0 +1,98 @@
+{{- $c := dict "ctx" . "component" "auth" "sa" "adx-auth" -}}
+{{- $url := include "adx.url" . -}}
+{{- $secret := include "adx.secret" . -}}
+{{- $env := dict
+  "GOTRUE_API_HOST" "0.0.0.0"
+  "GOTRUE_API_PORT" "9999"
+  "GOTRUE_DB_DRIVER" "postgres"
+  "GOTRUE_DB_MAX_POOL_SIZE" "5"
+  "GOTRUE_DB_MIGRATIONS_PATH" "/usr/local/etc/auth/migrations"
+  "GOTRUE_DISABLE_SIGNUP" "false"
+  "GOTRUE_JWT_ADMIN_ROLES" "service_role"
+  "GOTRUE_JWT_AUD" "authenticated"
+  "GOTRUE_JWT_DEFAULT_GROUP_NAME" "authenticated"
+  "GOTRUE_JWT_EXP" "3600"
+  "GOTRUE_JWT_VALID_METHODS" "HS256,RS256,ES256"
+  "GOTRUE_EXTERNAL_EMAIL_ENABLED" "false"
+  "GOTRUE_MAILER_AUTOCONFIRM" "true"
+  "GOTRUE_PASSWORD_MIN_LENGTH" "12"
+  "GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED" "true"
+  "GOTRUE_SECURITY_REFRESH_TOKEN_REUSE_INTERVAL" "10"
+  "GOTRUE_OAUTH_SERVER_ENABLED" "true"
+  "GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH" "/oauth/consent"
+  "GOTRUE_OAUTH_SERVER_ALLOW_DYNAMIC_REGISTRATION" "true"
+  "API_EXTERNAL_URL" $url
+  "GOTRUE_SITE_URL" $url
+  "GOTRUE_URI_ALLOW_LIST" (printf "%s/**" $url)
+  "GOTRUE_JWT_ISSUER" (printf "%s/auth/v1" $url)
+  "GOTRUE_EXTERNAL_GOOGLE_ENABLED" "true"
+  "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID" (required "googleClientId is required: people sign in with Google" .Values.googleClientId)
+  "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI" (printf "%s/auth/v1/callback" $url)
+-}}
+# GoTrue, with image/static.env's GOTRUE_* settings, as deploy/aws/modules/ecs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-auth
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
+  {{- if le (int .Values.auth.maxReplicas) (int .Values.auth.replicas) }}
+  replicas: {{ .Values.auth.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.databaseEnv" . | nindent 12 }}
+            {{- range $k := keys $env | sortAlpha }}
+            - name: {{ $k }}
+              value: {{ get $env $k | quote }}
+            {{- end }}
+            {{- range list "SUPABASE_AUTH_ADMIN_PASSWORD" "JWT_SECRET" "GOTRUE_JWT_KEYS" }}
+            {{- include "adx.secretEnv" (dict "name" . "secret" $secret) | nindent 12 }}
+            {{- end }}
+            {{- include "adx.secretEnv" (dict "name" "GOTRUE_EXTERNAL_GOOGLE_SECRET" "key" "GOOGLE_CLIENT_SECRET" "secret" $secret) | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 9999 }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.auth.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-auth
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 9999, targetPort: http }

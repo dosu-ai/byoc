@@ -1,0 +1,68 @@
+{{- $c := dict "ctx" . "component" "seshi-worker" "sa" "adx-seshi-worker" -}}
+# seshi's one LanceDB indexer (--roles worker). A StatefulSet, so there are
+# never two: ordinal 0 isn't made again until the old pod is really gone,
+# and an update stops the old pod before it starts the new one.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: adx-seshi-worker
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: adx-seshi-worker
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      annotations:
+        checksum/seshi-config: {{ include "adx.seshiConfigHash" . }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.seshiEnv" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 7200 }
+          # As ECS's health check: replace a wedged indexer.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.seshiWorker.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "adx.seshiVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "adx.seshiVolumes" . | nindent 8 }}
+---
+# Headless: the StatefulSet's governing Service. Nothing calls the worker.
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-seshi-worker
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 7200, targetPort: http }

@@ -1,0 +1,50 @@
+{{- define "adx.seshiTokensPod" -}}
+{{- $c := dict "ctx" . "component" "seshi-tokens" "sa" "adx-seshi" "token" true -}}
+metadata:
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- include "adx.podCommon" $c | nindent 2 }}
+  automountServiceAccountToken: true
+  restartPolicy: Never
+  containers:
+    - {{ include "adx.containerHead" $c | nindent 6 | trim }}
+      env:
+        {{- include "adx.jobEnv" . | nindent 8 }}
+        {{- with include "adx.cloudRegionEnv" . }}{{ . | trim | nindent 8 }}{{ end }}
+        {{- include "adx.seshiEnv" . | nindent 8 }}
+        - name: ADX_SESHI_INTERNAL_URL
+          value: {{ include "adx.seshiInternalUrl" . | quote }}
+      resources:
+        {{- toYaml .Values.jobs.resources | nindent 8 }}
+      volumeMounts:
+        {{- include "adx.seshiVolumeMounts" . | nindent 8 }}
+  volumes:
+    {{- include "adx.seshiVolumes" . | nindent 4 }}
+{{- end }}
+{{- $c := dict "ctx" . "component" "seshi-tokens" "sa" "adx-seshi" "token" true -}}
+{{- $pod := include "adx.seshiTokensPod" . -}}
+{{- /* A Job's pod template can't change, so the name covers all of it (and the config it reads). */ -}}
+{{- $hash := printf "%s-%s" $pod (include "adx.seshiConfigHash" .) | sha256sum | trunc 10 -}}
+# seshi's admin token and the API's service tokens, once seshi answers. A
+# plain Job, not a post-install hook: the api and worker can't be ready
+# until the tokens exist, and Helm runs post hooks only after they are. It
+# starts with seshi, waits for it, and makes what adx-seshi-tokens lacks.
+# Named for what it runs, so a new release or config runs it again.
+# Argo CD runs it as a Sync hook instead of tracking it: tracked, the job
+# would go Missing once its TTL removes it, and self-heal would make it again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adx-seshi-tokens-{{ $hash }}
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
+  template:
+    {{- $pod | nindent 4 }}

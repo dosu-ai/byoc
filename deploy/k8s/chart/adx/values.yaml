@@ -1,0 +1,214 @@
+# ADX's chart. adx-k8s-bootstrap must be applied to the namespace first: it
+# creates the ServiceAccounts, Roles and admission policies this chart runs
+# under, and the chart creates none of them. Nothing here holds a secret
+# value: the chart reads the Secrets adx-secrets and adx-seshi-tokens.
+
+# The address people open ADX at, with https://. One address serves the
+# dashboard, the API, the auth service and seshi.
+url: ""
+
+# ADX's version, shown in every object's app.kubernetes.io/version label.
+# The deploy modules set it to adx_version; empty means the chart's
+# appVersion.
+version: ""
+
+image:
+  # Must match adx-k8s-bootstrap's image_repository.
+  repository: ghcr.io/dosu-ai/dosu-adx
+  # The release's image digest (sha256:…). Required: the admission policies
+  # admit images only by digest.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+database:
+  # Postgres 17 with pgvector, reachable from the cluster.
+  host: ""
+  port: 5432
+  # libpq sslmode. RDS and Cloud SQL accept only encrypted connections.
+  sslmode: require
+  # managed: init sets the postgres password through the cloud's API
+  # (RDS or Cloud SQL), and generates it. provided: your database already
+  # has it, in adx-secrets' POSTGRES_PASSWORD.
+  passwordMode: provided
+  # managed only: RDS's identifier, or Cloud SQL's PROJECT:REGION:INSTANCE.
+  instance: ""
+
+# The region the jobs call the cloud's APIs in (Secrets Manager and RDS on
+# AWS). Empty: the pod's environment decides.
+cloudRegion: ""
+
+secrets:
+  # kubernetes: the jobs write adx-secrets and adx-seshi-tokens.
+  # external-secrets: the External Secrets Operator copies them from your
+  # cloud's secret store, through adx-k8s-bootstrap's SecretStore "adx".
+  provider: kubernetes
+  externalSecrets:
+    # The cloud whose secret store holds them, where the jobs write: aws or gcp.
+    cloud: aws
+    refreshInterval: 1h
+    # {VARIABLE: NAME} for every secret, NAME being the secret's name in the
+    # store (Secrets Manager's name or ARN, or projects/P/secrets/ID). The
+    # cloud bootstrap's outputs list them.
+    names: {}
+    apiVersion: external-secrets.io/v1
+
+# Sign-in with Google: the OAuth client's ID. Its secret is
+# adx-secrets' GOOGLE_CLIENT_SECRET.
+googleClientId: ""
+
+# The first admin's email, when the deployment knows it ahead of time: the
+# chart then opens the first sign-in to that email alone, for seven days,
+# after it installs. Empty: whoever sets ADX up runs the adx-first-admin job
+# and signs in within ten minutes.
+firstAdmin:
+  email: ""
+
+# Embeddings with a key of their own (adx-secrets' OPENAI_EMBEDDING_API_KEY).
+separateEmbeddingKey: false
+openaiBaseUrl: ""
+anthropicBaseUrl: ""
+
+seshi:
+  # The session bucket, as a store URL: s3://BUCKET/seshi, gs://BUCKET/seshi.
+  storeUrl: ""
+  region: ""
+  # For S3-compatible storage (RustFS, Ceph, MinIO): its address, and keys from
+  # adx-secrets (allow them in adx-k8s-bootstrap's extra_secret_keys).
+  endpoint: ""
+  staticKeys:
+    enabled: false
+    accessKeyIdKey: SESHI_S3_ACCESS_KEY_ID
+    secretAccessKeyKey: SESHI_S3_SECRET_ACCESS_KEY
+  # The LanceDB index, as a store URL in the search bucket. Empty: under the
+  # session bucket.
+  searchUri: ""
+  searchRegion: ""
+  # [search.sql.storage]: the read-only credential only the SQL workers hold,
+  # as TOML. role = { arn = "…" } on S3; impersonate_service_account = "…"
+  # on GCS; empty for none (seshi warns).
+  sqlStorage: ""
+  sqlWorkers: 2
+  # More TOML, appended to the config.
+  extraToml: ""
+
+# /data for the api and the worker: each pod's own emptyDir, or one
+# ReadWriteMany claim they share (EFS, Filestore, NFS). The claim's name must
+# be adx-k8s-bootstrap's data_claim_name.
+persistence:
+  data:
+    shared: false
+    # Make the claim here; false when you made it yourself.
+    create: true
+    claimName: adx-data
+    storageClass: ""
+    size: 30Gi
+  emptyDirSizeLimit: 30Gi
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  # The Secret holding the certificate, when the controller doesn't bring
+  # its own (the ALB uses ACM through an annotation).
+  tlsSecretName: ""
+
+# The Gateway API instead of an Ingress.
+httpRoute:
+  enabled: false
+  # The Gateway(s) the route attaches to. Empty with gateway.create: the
+  # chart's own Gateway, adx, at its https listener.
+  parentRefs: []
+  annotations: {}
+  # Make the Gateway too (adx-k8s-bootstrap's gateway_api allows it): HTTPS
+  # on 443 for ADX's host and, with httpRedirect, HTTP on 80 that redirects.
+  gateway:
+    create: false
+    className: ""
+    annotations: {}
+    # spec.addresses, such as [{type: NamedAddress, value: adx-lb}].
+    addresses: []
+    # The https listener's tls: certificateRefs to a Secret, or the
+    # controller's options. Empty: none, for a controller that takes its
+    # certificate from an annotation (GKE's networking.gke.io/certmap).
+    tls: {}
+    httpRedirect: true
+
+# More objects to render, each as a template: what a platform needs beside
+# the chart, such as GKE's HealthCheckPolicy and GCPBackendPolicy for
+# adx-gateway. adx-k8s-bootstrap's extra_manager_rules must allow their kinds.
+extraObjects: []
+
+gateway:
+  # The ingress's addresses, so {client_ip} is the client's: CIDRs,
+  # space-separated, or private_ranges.
+  trustedProxies: private_ranges
+  replicas: 2
+  maxReplicas: 4
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 128Mi }
+
+networkPolicy:
+  enabled: true
+  # Who may reach the gateway: NetworkPolicy peers. Empty: anyone (an ALB in
+  # IP mode isn't a pod, so it has no labels to match).
+  gatewayFrom: []
+  # Who may reach 9180 (metrics and /healthz). Empty: no one, so list
+  # Prometheus (serviceMonitor) and a load balancer that health-checks there.
+  metricsFrom: []
+
+api:
+  replicas: 1
+  maxReplicas: 3
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { memory: 2Gi }
+worker:
+  resources:
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { memory: 4Gi }
+dashboard:
+  replicas: 1
+  maxReplicas: 3
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 1Gi }
+auth:
+  replicas: 1
+  maxReplicas: 3
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 512Mi }
+seshiApi:
+  replicas: 1
+  maxReplicas: 3
+  resources:
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { memory: 4Gi }
+seshiWorker:
+  # 3 CPU, so a 4-vCPU node fits it: one has about 3.9 allocatable, and the
+  # cloud's own DaemonSets take some of that (about 0.5 on GKE with Dataplane
+  # V2). With no CPU limit it uses more when the node has it.
+  resources:
+    requests: { cpu: "3", memory: 8Gi }
+    limits: { memory: 8Gi }
+jobs:
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 1Gi }
+  # How long a finished seshi-tokens job is kept.
+  ttlSecondsAfterFinished: 86400
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+# Alerts, with the Prometheus Operator (adx-k8s-bootstrap's prometheus_operator).
+prometheusRule:
+  enabled: false
+  labels: {}
+serviceMonitor:
+  enabled: false
+  labels: {}

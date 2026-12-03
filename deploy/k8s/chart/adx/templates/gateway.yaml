@@ -1,0 +1,65 @@
+{{- $c := dict "ctx" . "component" "gateway" "sa" "adx-gateway" -}}
+# The front door (image/Caddyfile.k8s): routing, the /seshi/v1/sql and
+# dot-segment 403s, and security headers. The customer's Ingress or Gateway
+# ends TLS and sends everything to it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: adx-gateway
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- /* With an HPA (autoscaling.yaml), it owns the count: an upgrade must not reset it. */}}
+  {{- if le (int .Values.gateway.maxReplicas) (int .Values.gateway.replicas) }}
+  replicas: {{ .Values.gateway.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            - name: ADX_TRUSTED_PROXIES
+              value: {{ .Values.gateway.trustedProxies | quote }}
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: metrics, containerPort: 9180 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: adx-gateway
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "adx.selectorLabels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }
+    - { name: metrics, port: 9180, targetPort: metrics }

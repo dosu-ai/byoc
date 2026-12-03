@@ -1,0 +1,324 @@
+{{/*
+Every pod here is held to its row of adx-k8s-bootstrap's components by
+admission policies: its app.kubernetes.io/component label, its own
+ServiceAccount, one container running /opt/adx/image/run/<component> with no
+arguments, the image by digest, only the Secret keys its row allows, and no
+ServiceAccount token except for the init and seshi-tokens jobs.
+*/}}
+
+{{- define "adx.labels" -}}
+app.kubernetes.io/name: adx
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/part-of: adx
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/version: {{ .Values.version | default .Chart.AppVersion | replace "+" "_" | quote }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | quote }}
+{{- end }}
+
+{{/* (dict "ctx" $ "component" "api") */}}
+{{- define "adx.componentLabels" -}}
+{{ include "adx.labels" .ctx }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{- define "adx.selectorLabels" -}}
+app.kubernetes.io/name: adx
+app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end }}
+
+{{- define "adx.url" -}}
+{{- $url := required "url is required: the address people open ADX at, with https://" .Values.url -}}
+{{- if not (hasPrefix "https://" $url) -}}
+{{- fail "url must start with https://" -}}
+{{- end -}}
+{{- trimSuffix "/" $url -}}
+{{- end }}
+
+{{- define "adx.host" -}}
+{{- include "adx.url" . | trimPrefix "https://" | splitList "/" | first -}}
+{{- end }}
+
+{{- define "adx.image" -}}
+{{- $digest := required "image.digest is required: the release's image digest (sha256:...)" .Values.image.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
+{{- fail "image.digest must be sha256: and 64 hex digits" -}}
+{{- end -}}
+{{- printf "%s@%s" .Values.image.repository $digest -}}
+{{- end }}
+
+{{/* The two Secrets the chart reads. The jobs (or the External Secrets Operator) write them. */}}
+{{- define "adx.secret" -}}adx-secrets{{- end }}
+{{- define "adx.seshiTokenSecret" -}}adx-seshi-tokens{{- end }}
+
+{{- define "adx.seshiTokenKeys" -}}
+{{- list "ADX_SESHI_ADMIN_TOKEN" "ADX_SESHI_SERVICE_TOKEN" "ADX_SESHI_SQL_TOKEN" | toJson -}}
+{{- end }}
+
+{{/* The secrets the init job makes when they are missing. */}}
+{{- define "adx.generatedSecrets" -}}
+{{- list "POSTGRES_PASSWORD" "JWT_SECRET" "GOTRUE_JWT_KEYS" "SUPABASE_API_KEY" "SUPABASE_PUBLISHABLE_KEY" "LOCAL_TOKEN_ENCRYPTION_KEY" "SUPABASE_AUTH_ADMIN_PASSWORD" "ADX_SESHI_ADMIN_TOKEN" "ADX_SESHI_SERVICE_TOKEN" "ADX_SESHI_SQL_TOKEN" "ADX_INSTALLATION_ID" "ADX_SEALING_KEY" | toJson -}}
+{{- end }}
+
+{{- define "adx.allSecrets" -}}
+{{- $all := concat (include "adx.generatedSecrets" . | fromJsonArray) (list "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "ADX_LICENSE_KEY" "OPENAI_EMBEDDING_API_KEY" "GOOGLE_CLIENT_SECRET") -}}
+{{- $all | toJson -}}
+{{- end }}
+
+{{/* ADX_SECRETS for the jobs: {VARIABLE: NAME} in the store they write. */}}
+{{- define "adx.secretNames" -}}
+{{- if eq .Values.secrets.provider "kubernetes" -}}
+{{- $tokens := include "adx.seshiTokenKeys" . | fromJsonArray -}}
+{{- $names := dict -}}
+{{- range (include "adx.allSecrets" . | fromJsonArray) -}}
+{{- $_ := set $names . (printf "%s/%s" (ternary (include "adx.seshiTokenSecret" $) (include "adx.secret" $) (has . $tokens)) .) -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- else -}}
+{{- $names := .Values.secrets.externalSecrets.names -}}
+{{- range (include "adx.allSecrets" . | fromJsonArray) -}}
+{{- if and (not (hasKey $names .)) (or $.Values.separateEmbeddingKey (ne . "OPENAI_EMBEDDING_API_KEY")) -}}
+{{- fail (printf "secrets.externalSecrets.names lacks %s: the cloud bootstrap's outputs list every secret's name" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end -}}
+{{- end }}
+
+{{/* ADX_CLOUD for the jobs: where the secrets live. */}}
+{{- define "adx.cloud" -}}
+{{- if eq .Values.secrets.provider "kubernetes" -}}kubernetes{{- else -}}{{ .Values.secrets.externalSecrets.cloud }}{{- end -}}
+{{- end }}
+
+{{/* ExternalSecrets that init and seshi-tokens ask to sync. */}}
+{{- define "adx.externalSecretNames" -}}
+{{- if eq .Values.secrets.provider "external-secrets" -}}
+{{- list (include "adx.secret" .) (include "adx.seshiTokenSecret" .) | toJson -}}
+{{- else -}}[]{{- end -}}
+{{- end }}
+
+{{/* One env var from a Secret key: (dict "name" "VAR" "key" "KEY" "secret" "adx-secrets") */}}
+{{- define "adx.secretEnv" -}}
+- name: {{ .name }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secret }}
+      key: {{ .key | default .name }}
+{{- end }}
+
+{{- define "adx.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 10001
+runAsGroup: 10001
+fsGroup: 10001
+fsGroupChangePolicy: OnRootMismatch
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{- define "adx.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+capabilities:
+  drop: ["ALL"]
+{{- end }}
+
+{{/* What every pod shares: (dict "ctx" $ "component" "api" "sa" "adx-api") */}}
+{{- define "adx.podCommon" -}}
+{{- $v := .ctx.Values -}}
+serviceAccountName: {{ .sa }}
+{{- if not .token }}
+automountServiceAccountToken: false
+{{- end }}
+enableServiceLinks: false
+securityContext:
+  {{- include "adx.podSecurityContext" . | nindent 2 }}
+{{- with $v.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $v.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $v.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $v.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/* The container's first lines: (dict "ctx" $ "component" "api") */}}
+{{- define "adx.containerHead" -}}
+name: {{ .component }}
+image: {{ include "adx.image" .ctx }}
+imagePullPolicy: {{ .ctx.Values.image.pullPolicy }}
+command: ["/opt/adx/image/run/{{ .component }}"]
+securityContext:
+  {{- include "adx.containerSecurityContext" . | nindent 2 }}
+{{- end }}
+
+{{- define "adx.podAnnotations" -}}
+{{- with .Values.podAnnotations }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{/* The database's address, for every workload that connects to it. */}}
+{{- define "adx.databaseEnv" -}}
+- name: DB_HOST
+  value: {{ required "database.host is required" .Values.database.host | quote }}
+- name: DB_PORT
+  value: {{ .Values.database.port | quote }}
+- name: ADX_DB_SSLMODE
+  value: {{ .Values.database.sslmode | quote }}
+{{- end }}
+
+{{/* What the jobs that write secrets share. */}}
+{{- define "adx.jobEnv" -}}
+- name: ADX_CLOUD
+  value: {{ include "adx.cloud" . | quote }}
+- name: ADX_SECRETS
+  value: {{ include "adx.secretNames" . | quote }}
+- name: ADX_EXTERNAL_SECRETS
+  value: {{ include "adx.externalSecretNames" . | quote }}
+- name: ADX_EXTERNAL_SECRETS_API
+  value: {{ .Values.secrets.externalSecrets.apiVersion | quote }}
+{{- end }}
+
+{{- define "adx.seshiInternalUrl" -}}
+http://adx-seshi.{{ .Release.Namespace }}.svc:7200
+{{- end }}
+
+{{/* seshi's files: its config (a ConfigMap) and sealing key (a key of adx-secrets). */}}
+{{- define "adx.seshiKeyFile" -}}/var/run/adx/seshi-key/sealing.key{{- end }}
+
+{{- define "adx.seshiVolumeMounts" -}}
+- name: tmp
+  mountPath: /tmp
+- name: seshi-config
+  mountPath: /etc/adx/seshi
+  readOnly: true
+- name: seshi-key
+  mountPath: /var/run/adx/seshi-key
+  readOnly: true
+{{- end }}
+
+{{- define "adx.seshiVolumes" -}}
+- name: tmp
+  emptyDir:
+    sizeLimit: 2Gi
+- name: seshi-config
+  configMap:
+    name: adx-seshi
+- name: seshi-key
+  secret:
+    secretName: {{ include "adx.secret" . }}
+    # Readable by the pod's group (fsGroup), never by others.
+    defaultMode: 0440
+    items:
+      - key: ADX_SEALING_KEY
+        path: sealing.key
+{{- end }}
+
+{{- define "adx.seshiEnv" -}}
+- name: SESHI_CONFIG
+  value: /etc/adx/seshi/seshi.toml
+- name: ADX_SESHI_KEY_FILE
+  value: {{ include "adx.seshiKeyFile" . }}
+{{- if .Values.seshi.staticKeys.enabled }}
+{{ include "adx.secretEnv" (dict "name" .Values.seshi.staticKeys.accessKeyIdKey "secret" (include "adx.secret" .)) }}
+{{ include "adx.secretEnv" (dict "name" .Values.seshi.staticKeys.secretAccessKeyKey "secret" (include "adx.secret" .)) }}
+{{- end }}
+{{- end }}
+
+{{/* A hash of what the seshi pods read, so they roll when it changes. */}}
+{{- define "adx.seshiConfigHash" -}}
+{{- include (print .Template.BasePath "/seshi-config.yaml") . | sha256sum | trunc 12 -}}
+{{- end }}
+
+{{/* image/static.env and image/with-env, for the API and the worker, as deploy/aws/modules/ecs's backend_env. */}}
+{{- define "adx.backendEnv" -}}
+{{- $url := include "adx.url" . -}}
+{{- $secret := include "adx.secret" . -}}
+{{- $tokens := include "adx.seshiTokenSecret" . -}}
+{{- $env := dict
+  "DEPLOY_ENV" "local"
+  "SERVICE_NAME" "dosu-adx"
+  "SENTRY_DSN" ""
+  "CACHE_MODE" "memory"
+  "DBOS_CONDUCTOR_KEY" ""
+  "DBOS__APPVERSION" "adx"
+  "RUN_SCHEDULES" "true"
+  "ALLOW_PRIVATE_STORAGE_ENDPOINTS" "true"
+  "DB_POOL_SIZE" "8"
+  "DB_POOL_MAX_OVERFLOW" "8"
+  "DBOS_CONNECTION_POOL_SIZE" "6"
+  "DBOS_POOL_MAX_OVERFLOW" "4"
+  "SUPABASE_URL" $url
+  "DOSU_API_URL" $url
+  "ARCHIL_LOCAL_DIR" "/data/archil"
+  "LOCAL_PATCH_STORE_DIR" "/data/patches"
+  "PI_RUNNER_NODE" "node"
+  "PI_RUNNER_ENTRYPOINT" "agent_runtime/pi_runner/dist/runner.js"
+  "ADX_SESHI_CONFIG_DIR" "/data/seshi"
+  "ADX_SESHI_RELEASES_DIR" "/opt/seshi/releases"
+  "SITE_URL" $url
+  "PUBLIC_API_HOST" $url
+  "FRONTEND_APP_BASE_URL" $url
+  "SUPABASE_PUBLIC_URL" $url
+  "API_EXTERNAL_URL" $url
+  "ADX_SESHI_URL" (printf "%s/seshi" $url)
+  "ADX_SESHI_INTERNAL_URL" (include "adx.seshiInternalUrl" .)
+-}}
+{{- with .Values.openaiBaseUrl }}{{ $_ := set $env "OPENAI_BASE_URL" . }}{{ end -}}
+{{- with .Values.anthropicBaseUrl }}{{ $_ := set $env "ANTHROPIC_BASE_URL" . }}{{ end -}}
+{{- include "adx.databaseEnv" . }}
+{{- range $k := keys $env | sortAlpha }}
+- name: {{ $k }}
+  value: {{ get $env $k | quote }}
+{{- end }}
+{{- $keys := list "POSTGRES_PASSWORD" "JWT_SECRET" "SUPABASE_API_KEY" "SUPABASE_PUBLISHABLE_KEY" "LOCAL_TOKEN_ENCRYPTION_KEY" "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "ADX_LICENSE_KEY" "ADX_INSTALLATION_ID" -}}
+{{- if .Values.separateEmbeddingKey }}{{ $keys = append $keys "OPENAI_EMBEDDING_API_KEY" }}{{ end -}}
+{{- range $keys }}
+{{ include "adx.secretEnv" (dict "name" . "secret" $secret) }}
+{{- end }}
+{{- range (include "adx.seshiTokenKeys" . | fromJsonArray) }}
+{{ include "adx.secretEnv" (dict "name" . "secret" $tokens) }}
+{{- end }}
+{{- end }}
+
+{{/* /data for the API and the worker. */}}
+{{- define "adx.dataVolume" -}}
+- name: data
+{{- if .Values.persistence.data.shared }}
+  persistentVolumeClaim:
+    claimName: {{ .Values.persistence.data.claimName }}
+{{- else }}
+  emptyDir:
+    sizeLimit: {{ .Values.persistence.emptyDirSizeLimit }}
+{{- end }}
+{{- end }}
+
+{{/* The region the jobs call the cloud's APIs in (Secrets Manager, RDS). */}}
+{{- define "adx.cloudRegionEnv" -}}
+{{- with .Values.cloudRegion }}
+- name: AWS_REGION
+  value: {{ . | quote }}
+{{- /* boto3 reads only AWS_DEFAULT_REGION; Rust's object_store reads AWS_REGION. ECS sets both, Pod Identity neither. */}}
+- name: AWS_DEFAULT_REGION
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+
+{{/* A NetworkPolicy peer: this release's pods of one component. */}}
+{{- define "adx.peer" -}}
+- podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+      app.kubernetes.io/component: {{ .component }}
+{{- end }}

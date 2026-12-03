@@ -1,0 +1,48 @@
+# The kind test's values (deploy/k8s/tests/chart-kind): Postgres and RustFS
+# in the cluster, Kubernetes Secrets. The image and URL come from the test.
+database:
+  host: postgres.adx-fixtures.svc
+  sslmode: disable
+  passwordMode: provided
+secrets:
+  provider: kubernetes
+googleClientId: kind.apps.googleusercontent.com
+seshi:
+  storeUrl: s3://adx/seshi
+  region: us-east-1
+  endpoint: http://s3.adx-fixtures.svc:9000
+  staticKeys:
+    enabled: true
+ingress:
+  enabled: false
+gateway:
+  replicas: 1
+  maxReplicas: 1
+api:
+  resources:
+    requests: { cpu: 100m, memory: 1Gi }
+    limits: { memory: 2Gi }
+worker:
+  resources:
+    requests: { cpu: 100m, memory: 1Gi }
+    limits: { memory: 2Gi }
+dashboard:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }
+auth:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+seshiApi:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 2Gi }
+seshiWorker:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 2Gi }
+jobs:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }

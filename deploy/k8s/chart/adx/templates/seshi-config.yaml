@@ -1,0 +1,68 @@
+{{- $s := .Values.seshi -}}
+{{- $store := required "seshi.storeUrl is required: the session bucket, as s3://BUCKET/seshi or gs://BUCKET/seshi" $s.storeUrl | trimSuffix "/" -}}
+{{- $search := $s.searchUri | default (regexReplaceAll "^([a-z0-9]+://[^/]+).*$" $store "${1}/search") | trimSuffix "/" -}}
+# seshi's config, as deploy/aws/modules/ecs and deploy/gcp/modules/cloudrun
+# write it. The seshi pods roll when it changes (their checksum annotation).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adx-seshi
+  labels:
+    {{- include "adx.componentLabels" (dict "ctx" . "component" "seshi") | nindent 4 }}
+data:
+  seshi.toml: |
+    default_visibility = "owner"
+
+    [server]
+    listen = "0.0.0.0:7200"
+    watch_config = false
+    runtime_config = "store"
+
+    [secrets]
+    keys = { k1 = { file = "{{ include "adx.seshiKeyFile" . }}" } }
+    key_id = "k1"
+
+    [store]
+    url = {{ $store | quote }}
+    {{- with $s.region }}
+    region = {{ . | quote }}
+    {{- end }}
+    {{- with $s.endpoint }}
+    endpoint = {{ . | quote }}
+    {{- end }}
+    {{- if $s.staticKeys.enabled }}
+
+    [store.credentials]
+    access_key_id = { env = {{ $s.staticKeys.accessKeyIdKey | quote }} }
+    secret_access_key = { env = {{ $s.staticKeys.secretAccessKeyKey | quote }} }
+    {{- end }}
+
+    [auth.org_key]
+    enabled = false
+
+    [search]
+    enabled = true
+    backend = "lance"
+
+    [search.lance]
+    uri = {{ $search | quote }}
+    {{- with ($s.searchRegion | default $s.region) }}
+    region = {{ . | quote }}
+    {{- end }}
+    read_consistency = "5s"
+    optimize = "1h"
+    scrub = "24h"
+
+    [search.sql]
+    workers = {{ $s.sqlWorkers | int }}
+    memory = "1GiB"
+    worker_memory = "1536MiB"
+    {{- with $s.sqlStorage }}
+
+    [search.sql.storage]
+    {{- . | trim | nindent 4 }}
+    {{- end }}
+    {{- with $s.extraToml }}
+
+    {{ . | trim | nindent 4 }}
+    {{- end }}
