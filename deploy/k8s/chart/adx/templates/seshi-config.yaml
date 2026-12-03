@@ -43,6 +43,9 @@ data:
     [search]
     enabled = true
     backend = "lance"
+    # Below the backend's 15 s read timeout (memory/seshi/client.py), so a read
+    # while the index builds gets 503 index_building, not a timeout.
+    ready_wait = "10s"
 
     [search.lance]
     uri = {{ $search | quote }}

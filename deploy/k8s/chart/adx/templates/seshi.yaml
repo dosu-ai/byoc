@@ -33,7 +33,11 @@ spec:
           ports:
             - { name: http, containerPort: 7200 }
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            {{- /* /readyz fails while this pod's search index can't serve. With
+            at least two pods, that sends traffic to the others; with one, it
+            would refuse every request, uploads included, so a lone pod stays
+            in rotation and searches wait for the index (search.ready_wait). */}}
+            httpGet: { path: {{ if gt (int .Values.seshiApi.replicas) 1 }}/readyz{{ else }}/healthz{{ end }}, port: http }
             periodSeconds: 5
           livenessProbe:
             httpGet: { path: /healthz, port: http }

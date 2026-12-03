@@ -181,6 +181,9 @@ auth:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { memory: 512Mi }
 seshiApi:
+  # At least this many pods. From 2, readiness asks seshi's /readyz, which
+  # takes a pod out of rotation while its search index can't serve; one pod
+  # asks /healthz, so it keeps taking uploads while the index builds.
   replicas: 1
   maxReplicas: 3
   resources:
