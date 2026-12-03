@@ -73,7 +73,7 @@ locals {
     auth = {
       display_name = "ADX auth (GoTrue)"
       roles        = ["roles/cloudsql.client"]
-      reads        = ["SUPABASE_AUTH_ADMIN_PASSWORD", "JWT_SECRET", "GOTRUE_JWT_KEYS"]
+      reads        = ["SUPABASE_AUTH_ADMIN_PASSWORD", "JWT_SECRET", "GOTRUE_JWT_KEYS", "GOOGLE_CLIENT_SECRET"]
       writes       = null
       sessions     = false
       search       = null

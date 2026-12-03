@@ -293,8 +293,8 @@ run "runtime_accounts_are_scoped" {
     error_message = "The dashboard reads the publishable key only."
   }
   assert {
-    condition     = google_project_iam_member.runtime["auth roles/secretmanager.secretAccessor"].condition[0].expression == "resource.name.startsWith(\"projects/123456789012/secrets/adx-supabase-auth-admin-password/\") || resource.name.startsWith(\"projects/123456789012/secrets/adx-jwt-secret/\") || resource.name.startsWith(\"projects/123456789012/secrets/adx-gotrue-jwt-keys/\")"
-    error_message = "GoTrue reads its database password and JWT keys only."
+    condition     = google_project_iam_member.runtime["auth roles/secretmanager.secretAccessor"].condition[0].expression == "resource.name.startsWith(\"projects/123456789012/secrets/adx-supabase-auth-admin-password/\") || resource.name.startsWith(\"projects/123456789012/secrets/adx-jwt-secret/\") || resource.name.startsWith(\"projects/123456789012/secrets/adx-gotrue-jwt-keys/\") || resource.name.startsWith(\"projects/123456789012/secrets/adx-google-client-secret/\")"
+    error_message = "GoTrue reads its database password, its JWT keys and the Google client's secret only."
   }
   assert {
     condition     = length(regexall("adx-seshi-", google_project_iam_member.runtime["seshi roles/secretmanager.secretAccessor"].condition[0].expression)) == 3 && strcontains(google_project_iam_member.runtime["seshi roles/secretmanager.secretAccessor"].condition[0].expression, "/secrets/adx-sealing-key/") && !strcontains(google_project_iam_member.runtime["seshi roles/secretmanager.secretAccessor"].condition[0].expression, "postgres")
