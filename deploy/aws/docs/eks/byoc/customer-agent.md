@@ -141,6 +141,7 @@ It holds IDs and ARNs only.
 | Requirement | Why |
 | --- | --- |
 | Kubernetes 1.35 or later | What Dosu has proven. |
+| Version policy (a warning, not a stop) | With `EXTENDED`, AWS's default, EKS bills extended support once the version leaves standard support (1.35 on 2027-03-27). |
 | Access entries on (`API` or `API_AND_CONFIG_MAP`) | Dosu's role reaches the cluster through one. |
 | The EKS Pod Identity Agent (built into Auto Mode) | The workloads that call AWS get their roles through it. |
 | An IAM OIDC provider for the cluster | The External Secrets Operator reads ADX's secrets through it. |

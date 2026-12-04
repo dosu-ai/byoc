@@ -162,6 +162,10 @@ echo "Checking $cluster in $account/$region for ADX" >&2
 
 version=$(c .cluster.version)
 if [[ $(printf '%s\n1.35\n' "$version" | sort -V | head -1) == 1.35 ]]; then ok "Kubernetes $version"; else fail "Kubernetes $version: ADX needs 1.35 or later"; fi
+# AWS's default policy keeps a cluster on its version past standard support,
+# billed at the extended-support rate. Not ADX's to decide; worth knowing.
+support=$(c '.cluster.upgradePolicy.supportType // "EXTENDED"')
+if [[ $support == EXTENDED ]]; then warn "version policy EXTENDED: past standard support EKS bills extended support (aws eks update-cluster-config --name $cluster --upgrade-policy supportType=STANDARD opts out)"; else ok "version policy $support"; fi
 
 auth=$(c .cluster.accessConfig.authenticationMode)
 case $auth in
