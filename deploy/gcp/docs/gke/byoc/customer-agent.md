@@ -394,6 +394,7 @@ module "adx" {
   # Optional:
   # admission_mode   = "deny"   # after a clean upgrade; starts at "warn"
   # create_kms_key   = true     # a CMEK key for ADX's data
+  # vertex_ai_access = true     # ADX's models on Vertex AI in this project (H1 says): no model API keys
 }
 
 output "bootstrap" {
@@ -481,6 +482,12 @@ put adx-anthropic-api-key
 put adx-google-client-secret    # Google Workspace; with any other provider, instead:
 # put adx-oidc-client-secret
 ```
+
+With ADX's models on Vertex AI (`vertex_ai_access`), skip the two model
+keys: the API and the worker call the models as their own service accounts.
+Enable the models ADX uses (Claude, and OpenAI's partner models) in Model
+Garden first, which accepts their terms, and run the preflight's `secrets`
+mode below with `ADX_MODEL_KEYS=""`.
 
 The other client's secret stays empty: nothing reads it. So does
 `adx-openai-embedding-api-key`, unless Dosu asks for a separate embedding

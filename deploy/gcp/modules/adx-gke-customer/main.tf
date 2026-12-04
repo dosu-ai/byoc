@@ -35,6 +35,7 @@ module "gcp" {
   shared_vpc_subnets        = var.shared_vpc_subnets
   create_kms_key            = var.create_kms_key
   kms_key_id                = var.kms_key_id
+  vertex_ai_access          = var.vertex_ai_access
   labels                    = var.labels
 }
 

@@ -99,6 +99,12 @@ variable "kms_key_id" {
   default     = null
 }
 
+variable "vertex_ai_access" {
+  description = "Let the API and the worker call models on Vertex AI in this project as their own service accounts, through Workload Identity (adx-gcp-bootstrap's vertex_ai_access). Set it when Dosu's app stack sets llm.provider = \"vertex\". Enabling each partner model (Claude, OpenAI's) in Model Garden is yours to do."
+  type        = bool
+  default     = false
+}
+
 variable "labels" {
   description = "Labels for the GCP resources this creates."
   type        = map(string)

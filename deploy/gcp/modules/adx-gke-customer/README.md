@@ -97,3 +97,10 @@ attestors to your own policy for ADX's image if you want the check, and
 verify the image's cosign signature before each release either way.
 
 `dosu_access = false` ends Dosu's access, as in adx-gcp-bootstrap.
+
+## Models on Vertex AI
+
+`vertex_ai_access = true` lets ADX's API and worker call models on Vertex AI
+in this project as their own service accounts (Workload Identity), with no
+model API keys, when Dosu's app stack sets `llm.provider = "vertex"`. Enable
+the models in Model Garden yourself: that accepts their terms.

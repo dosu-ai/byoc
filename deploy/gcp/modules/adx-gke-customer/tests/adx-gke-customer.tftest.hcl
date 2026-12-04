@@ -136,3 +136,21 @@ run "pull_mode_gives_no_cluster_access" {
     error_message = "In pull_mode, adx-manager must get no cluster viewer grant and no Kubernetes manager_user."
   }
 }
+
+# Models on Vertex AI: the api and worker get their own accounts, annotated on
+# their ServiceAccounts, as with the two modules applied separately.
+run "vertex_ai_access_reaches_both_halves" {
+  command = apply
+
+  variables {
+    binauthz_policy    = false
+    binauthz_attestors = []
+    pull_mode          = true
+    vertex_ai_access   = true
+  }
+
+  assert {
+    condition     = contains(keys(module.gcp.gke.service_account_annotations), "api") && contains(keys(module.gcp.gke.service_account_annotations), "worker")
+    error_message = "vertex_ai_access must give the api and worker their Workload Identity accounts."
+  }
+}
