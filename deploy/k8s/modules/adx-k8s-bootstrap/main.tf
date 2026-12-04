@@ -21,6 +21,8 @@ locals {
     "${local.secret}/LOCAL_TOKEN_ENCRYPTION_KEY",
     "${local.secret}/OPENAI_API_KEY",
     "${local.secret}/ANTHROPIC_API_KEY",
+    "${local.secret}/OPENROUTER_API_KEY",
+    "${local.secret}/AZURE_AI_FOUNDRY_API_KEY",
     "${local.secret}/OPENAI_EMBEDDING_API_KEY",
     "${local.secret}/ADX_LICENSE_KEY",
     "${local.secret}/ADX_INSTALLATION_ID",
@@ -53,6 +55,10 @@ locals {
     first-admin = { sa = "adx-migrate", env = [
       "${local.secret}/POSTGRES_PASSWORD",
       "${local.secret}/ADX_LICENSE_KEY",
+    ], files = [] }
+    sign-in = { sa = "adx-migrate", env = [
+      "${local.secret}/SUPABASE_API_KEY",
+      "${local.secret}/OIDC_CLIENT_SECRET",
     ], files = [] }
   }
 

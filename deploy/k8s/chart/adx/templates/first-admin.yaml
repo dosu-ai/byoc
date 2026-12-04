@@ -1,8 +1,7 @@
 {{- $c := dict "ctx" . "component" "first-admin" "sa" "adx-migrate" -}}
 {{- $secret := include "adx.secret" . -}}
 # Never runs on its own (suspended). Whoever sets the installation up runs
-# it once, then signs in with Google within ten minutes to become the first
-# admin:
+# it once, then signs in within ten minutes to become the first admin:
 #   kubectl -n {{ .Release.Namespace }} create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)
 # With firstAdmin.email set, adx-first-admin-named does this after the
 # install instead, for that email and seven days.

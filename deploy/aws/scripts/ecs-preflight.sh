@@ -16,11 +16,20 @@
 #
 #   ./ecs-preflight.sh before --region us-west-2 --domain adx.example.com > h2.txt
 #
+# ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
+# api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
+# AI set it empty, and the others' empty secrets are not failures.
 # Needs bash, the AWS CLI v2 and jq (and tofu or terraform for "after").
 # Exits 1 if a required check fails.
 set -euo pipefail
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# Whether $1 is a model API key the installation doesn't read (ADX_MODEL_KEYS).
+unused_model_key() {
+  case $1 in OPENAI_API_KEY | ANTHROPIC_API_KEY | OPENROUTER_API_KEY | AZURE_AI_FOUNDRY_API_KEY) ;; *) return 1 ;; esac
+  [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
+}
+
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after ]] || usage 1
@@ -90,10 +99,11 @@ after() {
   printf '%s\n' "$out" > adx-bootstrap.json
   ok "wrote adx-bootstrap.json (ARNs and names only)"
 
-  local name secret set_list=""
+  local name secret set_list="" sign_in=""
   for name in $(jq -r '.provided_secrets | keys[]' <<< "$out"); do
     secret=$(jq -r --arg n "$name" '.provided_secrets[$n]' <<< "$out")
     case $name in OPENAI_EMBEDDING_API_KEY) continue ;; esac
+    if unused_model_key "$name"; then ok "$secret not read (ADX_MODEL_KEYS)"; continue; fi
     # A secret created without a value has no version yet; LastChangedDate
     # alone doesn't tell.
     local versions changed
@@ -103,11 +113,18 @@ after() {
     if [[ -z $versions ]]; then
       fail "couldn't describe $secret (secretsmanager:DescribeSecret)"
     elif [[ $versions == 0 ]]; then
-      fail "$secret has no value: ECS won't start a task that reads it"
+      # The sign-in client's secret: Google's or another provider's, one of
+      # the two (below).
+      case $name in
+        GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) ;;
+        *) fail "$secret has no value: ECS won't start a task that reads it" ;;
+      esac
     else
       ok "$secret set $changed"; set_list+="$secret $changed; "
+      case $name in GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) sign_in=$secret ;; esac
     fi
   done
+  [[ -n $sign_in ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through"
 
   local role
   role=$(jq -r .manager_role_arn <<< "$out")
@@ -278,7 +295,7 @@ else
     else
       fail "need two private subnets of $vpc in different zones: pass --private-subnets subnet-…,subnet-…"
     fi
-    warn "your network gives ADX its way out: allow the hosts listed in the guide (telemetry.dosu.dev, the LLM APIs, Google sign-in, the image registry, AWS's APIs)"
+    warn "your network gives ADX its way out: allow the hosts listed in the guide (telemetry.dosu.dev, the LLM APIs, the identity provider people sign in through, the image registry, AWS's APIs)"
   fi
   network="$vpc ($vpc_cidr), private subnets ${subnets:-?}"
 fi
@@ -343,7 +360,7 @@ ADX's domain: $domain
 DNS plan: $dns
 Google Workspace domain(s): ${workspace:-?}
 Alert emails: ${alerts:-?}
-First admin's email: ${first_admin:-none (the sign-in job on the day)}
+First admin's email: ${first_admin:-none (the first-admin job on the day)}
 Image source: $image
 Account-wide S3 Block Public Access: $bpa
 Preflight: $([[ $failed == 0 ]] && echo "all required checks passed" || echo "FAILED, see above")

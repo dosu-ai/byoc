@@ -171,3 +171,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "bedrock_access" {
+  description = "Let the API and the worker call models on Amazon Bedrock as their own roles: Claude, OpenAI's models and the embedding models, in any region a cross-region inference profile routes to. Set it when ADX reaches its models or embeddings on Bedrock (the app module's llm.provider = \"bedrock\"). Requesting access to each model in the Bedrock console is yours to do: it accepts the model's terms."
+  type        = bool
+  default     = false
+}

@@ -22,6 +22,9 @@ spec:
     metadata:
       labels:
         {{- include "adx.componentLabels" $c | nindent 8 }}
+        {{- if .Values.llm.azureWorkloadIdentity }}
+        azure.workload.identity/use: "true"
+        {{- end }}
       {{- with .Values.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}

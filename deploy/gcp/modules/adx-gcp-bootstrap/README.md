@@ -92,7 +92,7 @@ the address, certificate and Cloud Armor policy the base module makes):
     cluster_location = "us-central1"
     # namespace = "adx"
     # pull_mode = true # your Argo CD or Flux installs the chart; Dosu gets no access to the cluster
-    # node_service_account = "…" # the nodes' account: may pull from ADX's repositories (adx-*) only
+    # node_service_account = "…" # the nodes' account: may read the project's Artifact Registry repositories
   }
   # binauthz_policy = false # keep the project's own Binary Authorization policy
 ```
@@ -125,9 +125,9 @@ driver. What changes:
   attestor: keep your own (add Dosu's attestors to its rule for ADX's image
   yourself), or none, and verify the image's cosign signature instead. Either
   way adx-manager can't change the policy.
-- With `gke.node_service_account`, the nodes' account may pull from ADX's
-  image repositories (named `adx-*`, in this project and region), and read
-  nothing else in Artifact Registry. A mirror elsewhere needs its own grant. Without it, the nodes need `roles/artifactregistry.reader` on the
+- With `gke.node_service_account`, the nodes' account may read the
+  Artifact Registry repositories in this project, which is how the nodes pull
+  ADX's image. A mirror in another project needs its own grant. Without it, the nodes need `roles/artifactregistry.reader` on the
   base module's repository some other way, or their pulls fail with
   `failed to fetch oauth token`.
 

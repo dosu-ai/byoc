@@ -18,11 +18,23 @@
 #   ./cloudrun-preflight.sh before --project acme-adx --region us-central1 \
 #     --domain adx.example.com > h2.txt
 #
+# ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
+# api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
+# AI set it empty, and the others' empty secrets are not failures.
 # Needs bash, gcloud, jq and curl (and tofu or terraform for "after"). Exits 1
 # if a required check fails.
 set -euo pipefail
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# Whether $1 is a model API key the installation doesn't read (ADX_MODEL_KEYS).
+unused_model_key() {
+  case $1 in OPENAI_API_KEY | ANTHROPIC_API_KEY | OPENROUTER_API_KEY | AZURE_AI_FOUNDRY_API_KEY) ;; *) return 1 ;; esac
+  [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
+}
+
+# The variable a secret ID holds: adx-openai-api-key is OPENAI_API_KEY.
+secret_env() { local e=${1#adx-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
+
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after || $mode == secrets ]] || usage 1
@@ -87,9 +99,15 @@ effective() {
 
 secrets() {
   echo "Checking the secrets in $project" >&2
-  local s versions set_list=""
-  for s in adx-license-key adx-openai-api-key adx-anthropic-api-key adx-google-client-secret; do
+  local s versions set_list="" client=""
+  for s in adx-license-key adx-openai-api-key adx-anthropic-api-key adx-openrouter-api-key adx-azure-ai-foundry-api-key adx-google-client-secret adx-oidc-client-secret; do
+    case $s in
+      adx-openrouter-api-key | adx-azure-ai-foundry-api-key) unused_model_key "$(secret_env "$s")" && continue ;;
+      *-api-key) if unused_model_key "$(secret_env "$s")"; then ok "$s not read (ADX_MODEL_KEYS)"; continue; fi ;;
+    esac
     if ! gcloud secrets describe "$s" --project "$project" > /dev/null 2>&1; then
+      # A platform applied before ADX knew other identity providers has none.
+      [[ $s == adx-oidc-client-secret ]] && continue
       fail "$s doesn't exist yet: Dosu's platform stack makes it (H3)"
       continue
     fi
@@ -97,12 +115,17 @@ secrets() {
     if [[ -z $versions ]]; then
       case $s in
         adx-license-key) fail "$s has no value: Dosu writes it (H3)" ;;
+        # People sign in through one identity provider: the other client's
+        # secret stays empty.
+        adx-google-client-secret | adx-oidc-client-secret) ;;
         *) fail "$s has no value: fill it (your guide's step 9)" ;;
       esac
     else
       ok "$s set $versions"; set_list+="$s $versions; "
+      [[ $s != adx-google-client-secret && $s != adx-oidc-client-secret ]] || client=$s
     fi
   done
+  [[ -n $client ]] || fail "adx-google-client-secret and adx-oidc-client-secret have no value: fill the one for your identity provider (your guide's step 9)"
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << EOF
 H3 done: the secrets have values
@@ -371,7 +394,7 @@ ADX's domain: $domain
 DNS plan: $dns
 Google Workspace domain(s): ${workspace:-?}
 Alert emails: ${alerts:-?}
-First admin's email: ${first_admin:-none (the sign-in job on the day)}
+First admin's email: ${first_admin:-none (the first-admin job on the day)}
 Image source: $image
 Preflight: $([[ $failed == 0 ]] && echo "all required checks passed" || echo "FAILED, see above")
 EOF

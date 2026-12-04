@@ -36,7 +36,7 @@ locals {
     "serviceusage.googleapis.com",
     "sqladmin.googleapis.com",
     "storage.googleapis.com",
-  ], local.runtime_services[var.runtime])))
+  ], local.runtime_services[var.runtime], var.vertex_ai_access ? ["aiplatform.googleapis.com"] : [])))
 
   runtime_services = {
     cloudrun = ["run.googleapis.com"]

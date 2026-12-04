@@ -31,6 +31,7 @@ locals {
     ADX_LICENSE_KEY              = { source = "dosu", description = "ADX's license key. Dosu puts it here (adx-manager may write it, not read it). Setting the installation up takes it." }
     OPENAI_EMBEDDING_API_KEY     = { source = "provided", description = "API key for embeddings, if not OPENAI_API_KEY." }
     GOOGLE_CLIENT_SECRET         = { source = "provided", description = "Secret of the Google OAuth client people sign in with." }
+    OIDC_CLIENT_SECRET           = { source = "provided", description = "Secret of the OAuth client at the OpenID Connect provider people sign in through, when it isn't Google." }
   }, { for env, description in var.extra_secrets : env => { source = "provided", description = description } })
 
   # The names the GCP modules give the same secrets: ADX_SESHI_ADMIN_TOKEN is

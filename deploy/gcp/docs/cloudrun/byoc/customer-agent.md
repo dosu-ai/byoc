@@ -26,7 +26,7 @@ else. Don't go past a handoff you're waiting on.
 | H1 | Dosu → you | Kickoff: release, image digest, Dosu's service account and attestor | 1 |
 | H2 | you → Dosu | Environment report | 2–3 |
 | H3 | Dosu → you | The platform is up and the license key is in place: fill your secrets | 9 |
-| H4 | you → Dosu | Your Google OAuth client's ID | 5 |
+| H4 | you → Dosu | Your sign-in OAuth client: the identity provider and the client's ID | 5 |
 | H5 | you → Dosu | Bootstrap done, with its outputs | 7 |
 | H6 | Dosu → you | Name servers to delegate (only with DNS plan `delegate`) | 8 |
 | H7 | Dosu → you | Ready for the first admin | 10 |
@@ -41,8 +41,8 @@ are the record of this deployment on your side.
 
 ## Rules
 
-- **Secrets never pass through you or a message.** The
-  Google client secret and the LLM API keys go straight from your operator's
+- **Secrets never pass through you or a message.** The sign-in
+  client's secret and the LLM API keys go straight from your operator's
   clipboard into Secret Manager. Prepare the command; let your operator run
   it in their own terminal, where it prompts for the value (step 9). Don't
   echo a secret, write it to a file in a repository, or put it in a
@@ -69,10 +69,13 @@ are the record of this deployment on your side.
   `cosign` 2.x, `dig`. Cloud Shell has all but OpenTofu and `cosign`; step 6
   installs OpenTofu there.
 - Access to the DNS for ADX's domain (unless you use a hostname of Dosu's,
-  below), and to a Google Cloud project for the OAuth client people sign in
-  with (step 5).
-- The person who will be ADX's first admin, with a Google Workspace account
-  in the Workspace that will use ADX. If you know their email now, give it
+  below), and to the identity provider people will sign in through, for its
+  OAuth client (step 5): a Google Cloud project for Google Workspace, or the
+  admin console of your Okta organization, Microsoft Entra tenant or other
+  OpenID Connect provider.
+- The person who will be ADX's first admin, with an account at that
+  identity provider (with Google, a Google Workspace account in the
+  Workspace that will use ADX). If you know their email now, give it
   to the preflight (step 2) and they can sign in any time in the week after
   H7. If not, they need to be available during step 10.
 
@@ -122,13 +125,14 @@ chmod +x cloudrun-preflight.sh
   `acme.cloud.dosu.dev`) as `--domain`: Dosu creates its zone in your project
   and delegates to it from Dosu's own DNS, so you touch no DNS at all. Pick
   `dosu` if you don't want to change your DNS now; moving ADX to a domain of
-  yours later means a new Google redirect URI and a certificate, which Dosu
-  does in an upgrade.
+  yours later means a new redirect URI at your identity provider and a
+  certificate, which Dosu does in an upgrade.
 - `--first-admin-email`: optional. The person who will be ADX's first admin,
   if you know who it is now. The first sign-in then opens to that email
   alone, for seven days after the install, so no one needs to run a job.
-  Leave it out to choose on the day (step 10). It must be in one of the
-  `--workspace-domains`.
+  Leave it out to choose on the day (step 10). With Google Workspace it
+  must be in one of the `--workspace-domains`, your Workspace's domains;
+  with another provider, leave `--workspace-domains` out.
 - `--shared-vpc-subnet HOST_PROJECT/REGION/SUBNET` if ADX runs in a subnet of
   your Shared VPC instead of a network of its own.
 - `--kms create` for a customer managed key the bootstrap makes, or
@@ -166,7 +170,11 @@ policy on egress, give the list to whoever runs your network:
 - `api.openai.com` and `api.anthropic.com` (or the base URLs you'll use
   instead).
 - Google sign-in: `accounts.google.com`, `oauth2.googleapis.com`,
-  `www.googleapis.com`.
+  `www.googleapis.com`. Or, with another provider (step 5), the provider
+  itself, at the public `https` addresses its OpenID Connect configuration
+  names: your Okta domain for Okta, `login.microsoftonline.com` among them
+  for Microsoft Entra, the issuer's host for another provider. The auth
+  service and the job that gives it the provider both call it.
 - Google's APIs, through Private Google Access.
 
 ## 4. Verify the image's signature
@@ -208,26 +216,59 @@ $REG/dosu-ai/dosu-adx@sha256:DIGEST $REG/dosu-ai/dosu-adx:X.Y.Z`): Cloud Run
 deploys the tag. The digest stays the same. Repeat this for each release
 before Dosu upgrades to it.
 
-## 5. The Google OAuth client
+## 5. The sign-in OAuth client
 
-People sign in to ADX with Google Workspace accounts, through an OAuth client
-you own, so sign-in stays under your control.
+People sign in to ADX with their company accounts, through one identity
+provider: Google Workspace, Okta, Microsoft Entra, or any other that speaks
+OpenID Connect. You create its OAuth client, so sign-in stays under your
+control. Whichever the provider, the client's redirect URI is
+`https://ADX_DOMAIN/auth/v1/callback`, exactly.
 
-In a Google Cloud project you own: Google Auth Platform → Audience: user type
-**Internal** (only your Workspace can use it). Then Clients → Create client:
+- **Google Workspace.** In a Google Cloud project you own: Google Auth
+  Platform → Audience: user type **Internal** (only your Workspace can use
+  it). Then Clients → Create client: application type **Web application**,
+  name `ADX`, with that URI as its authorized redirect URI. Send Dosu the
+  client ID.
+- **Okta.** In the Okta Admin Console, create an app integration with the
+  sign-in method **OIDC - OpenID Connect** and the application type **Web
+  Application**, put that URI under Sign-in redirect URIs, and assign the
+  app to the people who should use ADX. Send Dosu your Okta domain, and the
+  client ID from the app's General tab.
+- **Microsoft Entra.** In the Microsoft Entra admin center, register an app
+  for a **single tenant**, add that URI as a redirect URI for the **Web**
+  platform, and create a client secret under Certificates & secrets. Send
+  Dosu the directory (tenant) ID and the application (client) ID from the
+  app's Overview. People need an email address in the directory: Microsoft
+  sends none for an account without one, and its sign-in is refused.
+- **Another OpenID Connect provider** (Keycloak, Ping, OneLogin, JumpCloud,
+  Auth0 and others). Create a client for a web application with that
+  redirect URI. Send Dosu the provider's issuer URL, the client's ID, and a
+  name for the sign-in button. Its ID tokens have to carry the `email`
+  claim.
 
-- Application type: **Web application**, name `ADX`.
-- Authorized redirect URI: `https://ADX_DOMAIN/auth/v1/callback`, exactly.
+The auth service knows a person by their email address, whichever provider
+signs them in. So the provider is trusted for those addresses: connect one
+where only your company creates accounts.
 
-Send Dosu the client ID (it isn't secret). Google shows the client secret on
-that page: your operator keeps it for step 9 and nowhere else.
+None of those is secret; the client's secret is. Google shows it on the
+client's page, Okta on the app's General tab, and Microsoft Entra shows the
+secret's Value once. Your operator keeps it for step 9 and nowhere else.
+
+With any provider but Google, ADX's auth service reads the provider's
+configuration itself, and only at a public `https` address: it refuses an
+issuer on a private network address (10.x, 172.16.x, 192.168.x) or without
+`https`. It, and a job Dosu's apply runs to give it the provider, reach the
+provider through the project's NAT (step 3).
 
 ```text
-H4: Google OAuth client for ADX
+H4: sign-in OAuth client for ADX
 
-Client ID: ….apps.googleusercontent.com
-Google Cloud project:
-Authorized redirect URI: https://ADX_DOMAIN/auth/v1/callback
+Identity provider: (Google Workspace, Okta, Microsoft Entra, or OpenID Connect)
+Client ID:
+Okta domain, Microsoft Entra tenant ID, or issuer URL: (not with Google Workspace)
+Name on the sign-in button: (OpenID Connect only)
+Google Cloud project: (Google Workspace only)
+Redirect URI: https://ADX_DOMAIN/auth/v1/callback
 ```
 
 ## 6. Apply the bootstrap
@@ -347,7 +388,7 @@ can't finish the certificate until this answers.
 
 H3 says Dosu's platform stack is up, so the secrets exist, and that Dosu has
 put the license key in `adx-license-key`. Three are only yours to fill: your
-OpenAI and Anthropic keys, and the Google client secret (step 5). Have your
+OpenAI and Anthropic keys, and the sign-in client's secret (step 5). Have your
 operator run this in their own terminal: it prompts for each value and keeps
 it out of shell history, your transcript and any file.
 
@@ -358,11 +399,13 @@ put() { printf '%s: ' "$1"; read -rs v; echo
         unset v; }
 put adx-openai-api-key
 put adx-anthropic-api-key
-put adx-google-client-secret
+put adx-google-client-secret    # Google Workspace; with any other provider, instead:
+# put adx-oidc-client-secret
 ```
 
-`adx-openai-embedding-api-key` stays empty unless Dosu asks for a separate
-embedding key.
+The other client's secret stays empty: nothing reads it. So does
+`adx-openai-embedding-api-key`, unless Dosu asks for a separate embedding
+key.
 
 Then check every one has a value, the license key too, without reading any,
 and send the reply it prints:
@@ -392,12 +435,14 @@ gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=
 ```
 
 The log should say `licensed to <customer>` and then that for ten minutes the
-next Google Workspace account to sign in at `/auth/sign-in` is the first admin.
-Within those ten minutes, the person opens `https://ADX_DOMAIN/auth/sign-in` in
-a browser and signs in, and must finish within five minutes of opening it
-(Google's sign-in state expires then). Use a Workspace account, not
+next account to sign in at `/auth/sign-in` is the first admin. Within those
+ten minutes, the person opens `https://ADX_DOMAIN/auth/sign-in` in a browser
+and signs in, and must finish within five minutes of opening it (the
+sign-in's state expires then). With Google, use a Workspace account, not
 `@gmail.com`: its Workspace becomes the organization, and everyone else in it
-joins as a member.
+joins as a member. With another provider, the organization is named after
+the domain of the first admin's email address, and everyone the provider
+signs in joins as a member.
 
 They should land on the dashboard's Overview. Send H8:
 
@@ -425,7 +470,8 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   such as an organization-level sink to your SIEM.
 - **Rotating a secret you filled** (a new LLM key): add a version as in step
   9, then ask Dosu to restart the services, which read `latest` only when an
-  instance starts.
+  instance starts. For `adx-oidc-client-secret`, ask Dosu to run the sign-in
+  job again instead: the auth service keeps the secret that job gave it.
 - **Each release**: step 4 for the new digest, before Dosu
   upgrades.
 - **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap`, and
@@ -443,10 +489,11 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | `cloudrun-preflight.sh secrets`: `adx-license-key has no value` | Dosu hasn't written it yet (H3). Ask Dosu. |
 | The first-admin job: `could not reach https://telemetry.dosu.dev/v1/license` | Step 3: the workloads have no way out to it (NAT, or an egress firewall rule). |
 | The first-admin job: `Dosu does not recognize ADX_LICENSE_KEY, or it was revoked` | Ask Dosu to check the license and write the key again. |
-| `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone in the Workspace can. To name someone else, ask Dosu to change it, or wait out the seven days and run the job. |
+| `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone the provider signs in can (with Google, everyone in the Workspace). To name someone else, ask Dosu to change it, or wait out the seven days and run the job. |
 | `the organization exists already, so nothing opened` | The first admin already signed in. Admins sign in as usual. |
-| `400: OAuth callback with invalid state: token is expired` | More than five minutes between opening `/auth/sign-in` and finishing Google's sign-in. Start again; if ten minutes have passed since the job, run it again first. |
+| `400: OAuth callback with invalid state: token is expired` | More than five minutes between opening `/auth/sign-in` and finishing the provider's sign-in. Start again; if ten minutes have passed since the job, run it again first. |
 | "This Google account can't sign in here." | The account isn't in the organization's Workspace (or is `@gmail.com`). |
+| The provider's own page shows an error at the first sign-in | A wrong client ID, secret or redirect URI (step 5) shows there. After you change the secret, ask Dosu to run the sign-in job again. |
 | The login page says sign-in isn't set up yet | No first admin yet: step 10. |
 | `ERR_NAME_NOT_RESOLVED` though `dig @1.1.1.1` answers | Your machine cached the name before the record existed. macOS: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`; Chrome: clear `chrome://net-internals/#dns`. |
 | `tofu init` can't find credentials | `gcloud auth application-default login` (Cloud Shell has them already). |

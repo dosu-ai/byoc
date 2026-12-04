@@ -647,8 +647,8 @@ run "gke_without_the_projects_binauthz_policy" {
     error_message = "The nodes' account must be able to pull ADX's image."
   }
   assert {
-    condition     = google_project_iam_member.node_image_reader[0].condition[0].expression == "resource.name.startsWith(\"projects/adx-test/locations/us-central1/repositories/adx-\")"
-    error_message = "The nodes may read ADX's repositories only."
+    condition     = length(google_project_iam_member.node_image_reader[0].condition) == 0
+    error_message = "The grant must have no condition: Artifact Registry gives IAM Conditions no resource.name, so a condition on it never grants."
   }
 }
 
@@ -722,4 +722,54 @@ run "rejects_a_cluster_without_the_gateway_api" {
   }
 
   expect_failures = [data.google_container_cluster.this]
+}
+
+run "vertex_ai_access" {
+  command = apply
+
+  variables {
+    vertex_ai_access = true
+  }
+
+  # The API and the worker call Vertex AI's models, and the API is on.
+  assert {
+    condition     = google_project_iam_member.runtime["api roles/aiplatform.user"].member == google_service_account.runtime["api"].member && google_project_iam_member.runtime["worker roles/aiplatform.user"].member == google_service_account.runtime["worker"].member
+    error_message = "With vertex_ai_access the API and the worker get roles/aiplatform.user."
+  }
+  assert {
+    condition     = length([for k in keys(google_project_iam_member.runtime) : k if endswith(k, "roles/aiplatform.user")]) == 2
+    error_message = "Only the API and the worker get roles/aiplatform.user."
+  }
+  assert {
+    condition     = contains(keys(google_project_service.this), "aiplatform.googleapis.com")
+    error_message = "vertex_ai_access turns the Vertex AI API on."
+  }
+}
+
+run "gke_vertex_ai_access" {
+  command = apply
+
+  variables {
+    runtime          = "gke"
+    vertex_ai_access = true
+    gke = {
+      cluster_name     = "prod"
+      cluster_location = "us-central1"
+    }
+  }
+
+  # On GKE the API and the worker get accounts for Vertex AI alone, through
+  # Workload Identity, and read no secrets from Secret Manager.
+  assert {
+    condition     = google_service_account_iam_member.workload_identity["api"].member == "serviceAccount:adx-test.svc.id.goog[adx/adx-api]" && contains(keys(google_service_account_iam_member.workload_identity), "worker")
+    error_message = "adx-api and adx-worker reach their accounts through Workload Identity."
+  }
+  assert {
+    condition     = toset([for k, b in google_project_iam_member.runtime : b.role if startswith(k, "api ") && !contains(local.observability_roles, b.role)]) == toset(["roles/aiplatform.user"]) && !contains(keys(google_project_iam_member.runtime), "api roles/secretmanager.secretAccessor")
+    error_message = "On GKE the API's account holds Vertex AI's role only."
+  }
+  assert {
+    condition     = output.gke.service_account_annotations["api"]["iam.gke.io/gcp-service-account"] == google_service_account.runtime["api"].email
+    error_message = "adx-k8s-bootstrap annotates adx-api with its account."
+  }
 }

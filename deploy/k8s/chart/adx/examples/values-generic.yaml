@@ -8,6 +8,7 @@
 #     --from-literal=ANTHROPIC_API_KEY=... --from-literal=ADX_LICENSE_KEY=... \
 #     --from-literal=GOOGLE_CLIENT_SECRET=... \
 #     --from-literal=SESHI_S3_ACCESS_KEY_ID=... --from-literal=SESHI_S3_SECRET_ACCESS_KEY=...
+# (OIDC_CLIENT_SECRET in place of GOOGLE_CLIENT_SECRET, with oidc below.)
 # The init job adds the generated keys. adx-k8s-bootstrap needs
 # extra_secret_keys for the two storage keys (seshi, seshi-worker, seshi-tokens).
 url: https://adx.example.com
@@ -24,6 +25,12 @@ secrets:
   provider: kubernetes
 
 googleClientId: <the OAuth client's ID>.apps.googleusercontent.com
+# Or Okta, Microsoft Entra or another OpenID Connect provider (the client's
+# secret is OIDC_CLIENT_SECRET):
+# oidc:
+#   provider: okta # okta, entra or oidc
+#   issuer: acme.okta.com # the Okta domain, the Entra tenant ID, or the issuer's https address
+#   clientId: <the OAuth client's ID>
 
 seshi:
   storeUrl: s3://<bucket>/seshi

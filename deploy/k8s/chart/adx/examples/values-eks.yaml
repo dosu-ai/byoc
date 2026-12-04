@@ -38,8 +38,15 @@ secrets:
       ADX_LICENSE_KEY: adx-license-key
       OPENAI_EMBEDDING_API_KEY: adx-openai-embedding-api-key
       GOOGLE_CLIENT_SECRET: adx-google-client-secret
+      OIDC_CLIENT_SECRET: adx-oidc-client-secret
 
 googleClientId: <the OAuth client's ID>.apps.googleusercontent.com
+# Or Okta, Microsoft Entra or another OpenID Connect provider (the client's
+# secret is OIDC_CLIENT_SECRET):
+# oidc:
+#   provider: okta # okta, entra or oidc
+#   issuer: acme.okta.com # the Okta domain, the Entra tenant ID, or the issuer's https address
+#   clientId: <the OAuth client's ID>
 
 seshi:
   storeUrl: s3://<session bucket>/seshi

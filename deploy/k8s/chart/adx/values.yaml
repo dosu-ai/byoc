@@ -53,9 +53,30 @@ secrets:
     names: {}
     apiVersion: external-secrets.io/v1
 
+# People sign in through one identity provider: Google Workspace, or the one
+# oidc names.
+#
 # Sign-in with Google: the OAuth client's ID. Its secret is
 # adx-secrets' GOOGLE_CLIENT_SECRET.
 googleClientId: ""
+
+# Sign-in through Okta, Microsoft Entra or any other OpenID Connect provider,
+# instead of Google: a job gives it to the auth service after each install
+# and upgrade. The client's secret is adx-secrets' OIDC_CLIENT_SECRET, and its
+# redirect URI is <url>/auth/v1/callback. After that secret changes, run the
+# job again by hand:
+#   kubectl -n adx create job --from=cronjob/adx-sign-in adx-sign-in-$(date +%s)
+oidc:
+  # okta, entra or oidc (any other provider). Empty: Google.
+  provider: ""
+  # Whose it is: your Okta domain (acme.okta.com), your Microsoft Entra
+  # directory (tenant) ID, or the provider's issuer, an https address the
+  # auth service can reach on the internet.
+  issuer: ""
+  # The OAuth client's ID.
+  clientId: ""
+  # The name on the sign-in button, for provider oidc.
+  name: ""
 
 # The first admin's email, when the deployment knows it ahead of time: the
 # chart then opens the first sign-in to that email alone, for seven days,
@@ -68,6 +89,35 @@ firstAdmin:
 separateEmbeddingKey: false
 openaiBaseUrl: ""
 anthropicBaseUrl: ""
+
+# The models' provider. Empty keeps OpenAI for GPT and Anthropic for Claude.
+# provider: openai, anthropic, bedrock, vertex, azure or openrouter, for every
+# model family; claudeProvider and gptProvider override it for one family.
+# Bedrock, Vertex and Azure sign in with the pods' cloud identity (IRSA or EKS
+# Pod Identity, GKE Workload Identity, Azure Workload Identity), annotated
+# on the api and worker ServiceAccounts by adx-k8s-bootstrap's
+# service_account_annotations; env adds their settings, such as
+# GOOGLE_CLOUD_PROJECT, AZURE_AI_FOUNDRY_ENDPOINT (never replacing the
+# chart's own; cloudRegion gives AWS_REGION).
+llm:
+  provider: ""
+  claudeProvider: ""
+  gptProvider: ""
+  # Embeddings: empty follows provider when it embeds (not anthropic), else
+  # openai. Every default model gives 1536 numbers.
+  embeddingProvider: ""
+  embeddingModel: ""
+  # The adx-secrets keys the api and worker read. OPENAI_API_KEY and
+  # ANTHROPIC_API_KEY for their own APIs, OPENROUTER_API_KEY for OpenRouter,
+  # AZURE_AI_FOUNDRY_API_KEY for Azure with a key instead of an identity; none
+  # for Bedrock or Vertex.
+  apiKeys:
+    - OPENAI_API_KEY
+    - ANTHROPIC_API_KEY
+  env: {}
+  # Azure Workload Identity: labels the api and worker pods with
+  # azure.workload.identity/use, so the webhook gives them a token.
+  azureWorkloadIdentity: false
 
 seshi:
   # The session bucket, as a store URL: s3://BUCKET/seshi, gs://BUCKET/seshi.

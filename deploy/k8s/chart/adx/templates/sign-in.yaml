@@ -1,0 +1,86 @@
+{{- define "adx.signInPod" -}}
+{{- $c := dict "ctx" . "component" "sign-in" "sa" "adx-migrate" -}}
+{{- $secret := include "adx.secret" . -}}
+{{- $provider := include "adx.oidcProvider" . -}}
+metadata:
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  {{- include "adx.podCommon" $c | nindent 2 }}
+  restartPolicy: Never
+  containers:
+    - {{ include "adx.containerHead" $c | nindent 6 | trim }}
+      env:
+        - name: ADX_AUTH_INTERNAL_URL
+          value: {{ include "adx.authInternalUrl" . | quote }}
+        - name: OIDC_PROVIDER
+          value: {{ $provider | quote }}
+        - name: OIDC_ISSUER
+          value: {{ .Values.oidc.issuer | quote }}
+        - name: OIDC_CLIENT_ID
+          value: {{ .Values.oidc.clientId | quote }}
+        {{- if eq $provider "oidc" }}
+        - name: OIDC_NAME
+          value: {{ .Values.oidc.name | quote }}
+        {{- end }}
+        {{- include "adx.secretEnv" (dict "name" "SUPABASE_API_KEY" "secret" $secret) | nindent 8 }}
+        {{- include "adx.secretEnv" (dict "name" "OIDC_CLIENT_SECRET" "secret" $secret) | nindent 8 }}
+      resources:
+        {{- toYaml .Values.jobs.resources | nindent 8 }}
+      volumeMounts:
+        - { name: tmp, mountPath: /tmp }
+  volumes:
+    - name: tmp
+      emptyDir:
+        sizeLimit: 256Mi
+{{- end }}
+{{- if include "adx.oidcProvider" . }}
+{{- $c := dict "ctx" . "component" "sign-in" "sa" "adx-migrate" -}}
+# People sign in through Okta, Microsoft Entra or another OpenID Connect
+# provider (oidc): after each install and upgrade, this gives the auth
+# service that provider, which it keeps in its database. What saving the
+# setup page does in the all-in-one image. Before adx-first-admin-named, so
+# the first sign-in opens once there is a way to sign in. A provider the auth
+# service refuses fails the release, and the job is kept for its log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: adx-sign-in-release
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  template:
+    {{- include "adx.signInPod" . | nindent 4 }}
+---
+# The same job, to run by hand once the client's secret has changed
+# (OIDC_CLIENT_SECRET in adx-secrets): a release runs it only when it is
+# installed or upgraded. Never runs on its own (suspended):
+#   kubectl -n {{ .Release.Namespace }} create job --from=cronjob/adx-sign-in adx-sign-in-$(date +%s)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: adx-sign-in
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: {{ .Values.jobs.ttlSecondsAfterFinished }}
+      template:
+        {{- include "adx.signInPod" . | nindent 8 }}
+{{- end }}

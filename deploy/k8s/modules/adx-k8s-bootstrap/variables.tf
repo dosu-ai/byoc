@@ -119,9 +119,9 @@ variable "labels" {
 }
 
 variable "cloud_token_audiences" {
-  description = "Audiences of the ServiceAccount tokens a cloud's pod identity adds to pods (a projected volume): EKS Pod Identity's and IRSA's by default. A token for one of these can't call the Kubernetes API. Never add the API server's own audience."
+  description = "Audiences of the ServiceAccount tokens a cloud's pod identity adds to pods (a projected volume): EKS Pod Identity's, IRSA's and Azure Workload Identity's by default. A token for one of these can't call the Kubernetes API. Never add the API server's own audience."
   type        = list(string)
-  default     = ["pods.eks.amazonaws.com", "sts.amazonaws.com"]
+  default     = ["pods.eks.amazonaws.com", "sts.amazonaws.com", "api://AzureADTokenExchange"]
 
   validation {
     condition     = alltrue([for a in var.cloud_token_audiences : a != "" && !can(regex("kubernetes\\.default", a))])

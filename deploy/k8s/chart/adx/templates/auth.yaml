@@ -25,10 +25,21 @@
   "GOTRUE_SITE_URL" $url
   "GOTRUE_URI_ALLOW_LIST" (printf "%s/**" $url)
   "GOTRUE_JWT_ISSUER" (printf "%s/auth/v1" $url)
-  "GOTRUE_EXTERNAL_GOOGLE_ENABLED" "true"
-  "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID" (required "googleClientId is required: people sign in with Google" .Values.googleClientId)
-  "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI" (printf "%s/auth/v1/callback" $url)
 -}}
+{{- $oidc := include "adx.oidcProvider" . -}}
+{{- if $oidc -}}
+{{- /* Okta, Microsoft Entra or another OpenID Connect provider: the auth
+service's custom provider, which the sign-in job puts in its database.
+Its callback is built from this address. */ -}}
+{{- $_ := set $env "GOTRUE_CUSTOM_OAUTH_EXTERNAL_URL" (printf "%s/auth/v1" $url) -}}
+{{- else -}}
+{{- /* Google is the auth service's own provider. With custom providers off,
+one a deployment used before lets nobody in. */ -}}
+{{- $_ := set $env "GOTRUE_EXTERNAL_GOOGLE_ENABLED" "true" -}}
+{{- $_ := set $env "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID" .Values.googleClientId -}}
+{{- $_ := set $env "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI" (printf "%s/auth/v1/callback" $url) -}}
+{{- $_ := set $env "GOTRUE_CUSTOM_OAUTH_ENABLED" "false" -}}
+{{- end -}}
 # GoTrue, with image/static.env's GOTRUE_* settings, as deploy/aws/modules/ecs.
 apiVersion: apps/v1
 kind: Deployment
@@ -66,7 +77,9 @@ spec:
             {{- range list "SUPABASE_AUTH_ADMIN_PASSWORD" "JWT_SECRET" "GOTRUE_JWT_KEYS" }}
             {{- include "adx.secretEnv" (dict "name" . "secret" $secret) | nindent 12 }}
             {{- end }}
+            {{- if not $oidc }}
             {{- include "adx.secretEnv" (dict "name" "GOTRUE_EXTERNAL_GOOGLE_SECRET" "key" "GOOGLE_CLIENT_SECRET" "secret" $secret) | nindent 12 }}
+            {{- end }}
           ports:
             - { name: http, containerPort: 9999 }
           readinessProbe:

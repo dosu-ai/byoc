@@ -115,7 +115,8 @@ With `secrets_provider = "kubernetes"` (the default), the init job generates
 what is generated and the seshi-tokens job mints the tokens, creating each
 Secret if it isn't there. The module never creates them, so no value enters
 your Terraform state. Put the keys you provide (`ADX_LICENSE_KEY`,
-`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_SECRET`, and
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_SECRET` or, when people
+sign in through another OpenID Connect provider, `OIDC_CLIENT_SECRET`, and
 `POSTGRES_PASSWORD` for a database of your own) in `adx-secrets` yourself:
 
 ```bash

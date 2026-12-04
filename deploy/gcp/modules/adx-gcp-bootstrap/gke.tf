@@ -7,12 +7,15 @@
 
 locals {
   # The Kubernetes ServiceAccount each account here is for.
-  service_accounts = local.gke ? {
+  service_accounts = local.gke ? merge({
     seshi        = "adx-seshi"
     seshi_worker = "adx-seshi-worker"
     migrate      = "adx-migrate"
     secrets      = "adx-secrets"
-  } : {}
+    }, var.vertex_ai_access ? {
+    api    = "adx-api"
+    worker = "adx-worker"
+  } : {}) : {}
 
   workload_pool = "${var.project_id}.svc.id.goog"
 
@@ -76,21 +79,16 @@ resource "google_service_account_iam_member" "workload_identity" {
   depends_on = [data.google_container_cluster.this]
 }
 
-# Lets the cluster's nodes pull ADX's image from its repositories (adx-images,
-# which the base module makes, or a mirror named adx-*), and read nothing
-# else in Artifact Registry. On the project, since the repository comes later.
+# Lets the cluster's nodes pull ADX's image. On the project, since the
+# repository comes later, so the nodes can read every Artifact Registry
+# repository in it: Artifact Registry gives IAM Conditions no resource.name,
+# and a condition on the repository's name never grants.
 resource "google_project_iam_member" "node_image_reader" {
   count = local.gke && try(var.gke.node_service_account, null) != null ? 1 : 0
 
   project = var.project_id
   role    = "roles/artifactregistry.reader"
   member  = "serviceAccount:${var.gke.node_service_account}"
-
-  condition {
-    title       = "ADX images only"
-    description = "ADX's image repositories in this project"
-    expression  = "resource.name.startsWith(\"projects/${var.project_id}/locations/${var.region}/repositories/adx-\")"
-  }
 
   depends_on = [google_project_service.this]
 }

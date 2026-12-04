@@ -41,8 +41,10 @@ provider "aws" {
 
 Keep this configuration's state wherever you keep your own. Then send Dosu
 the outputs `manager_role_arn`, `state_bucket` and `account_id`, and fill the
-secrets the `provided_secrets` output lists, the LLM API keys and the Google
-client's secret:
+secrets the `provided_secrets` output lists, the LLM API keys and the secret
+of the OAuth client people sign in through: `adx-google-client-secret` for
+Google, or `adx-oidc-client-secret` for Okta, Microsoft Entra or another
+OpenID Connect provider. The other stays empty.
 
 ```bash
 aws secretsmanager put-secret-value --secret-id adx-openai-api-key --secret-string "$KEY"

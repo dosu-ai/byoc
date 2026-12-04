@@ -9,7 +9,8 @@
 # Secret Manager and RDS.
 #
 # On EKS only the workloads whose code calls AWS get a role (seshi,
-# seshi-worker and migrate), through EKS Pod Identity (eks.tf). There are no
+# seshi-worker and migrate, and the API and the worker with bedrock_access),
+# through EKS Pod Identity (eks.tf). There are no
 # execution roles: the kubelet pulls images, and Secrets reach pods through
 # Kubernetes.
 
@@ -28,6 +29,7 @@ locals {
       search          = null
       assume_sql_role = false
       database_init   = false
+      bedrock         = true
     }
     worker = {
       description     = "ADX DBOS worker"
@@ -37,6 +39,7 @@ locals {
       search          = null
       assume_sql_role = false
       database_init   = false
+      bedrock         = true
     }
     # seshi API (--roles api) and the job that makes seshi's admin and service
     # tokens (writing adx-seshi- secrets only via its task role). Only
@@ -50,6 +53,7 @@ locals {
       search          = "read"
       assume_sql_role = true
       database_init   = false
+      bedrock         = false
     }
     # seshi indexer (--roles worker): single writer for the LanceDB search index.
     seshi_worker = {
@@ -60,6 +64,7 @@ locals {
       search          = "write"
       assume_sql_role = false
       database_init   = false
+      bedrock         = false
     }
     auth = {
       description     = "ADX auth (GoTrue)"
@@ -69,6 +74,7 @@ locals {
       search          = null
       assume_sql_role = false
       database_init   = false
+      bedrock         = false
     }
     dashboard = {
       description     = "ADX dashboard"
@@ -78,6 +84,7 @@ locals {
       search          = null
       assume_sql_role = false
       database_init   = false
+      bedrock         = false
     }
     # Runs the first-run job, which generates ADX's secrets and sets the
     # postgres password (database_init), and the migrations.
@@ -89,14 +96,18 @@ locals {
       search          = null
       assume_sql_role = false
       database_init   = true
+      bedrock         = false
     }
   }
+
+  # The workloads whose code calls AWS, and so needs a task policy.
+  has_task_policy = { for name, w in local.workloads : name => w.api_secrets != null || w.sessions || w.search != null || w.assume_sql_role || w.database_init || (w.bedrock && var.bedrock_access) }
 
   # The workloads that get a role: all of them on ECS, those whose code calls
   # AWS on EKS.
   runtime_workloads = {
     for name, w in local.workloads : name => w
-    if !local.eks || w.api_secrets != null || w.sessions || w.search != null || w.assume_sql_role || w.database_init
+    if !local.eks || local.has_task_policy[name]
   }
 
   secret_arn_prefix = "${local.arn}:secretsmanager:${local.in_region}:secret:${local.name}-"
@@ -233,7 +244,31 @@ locals {
       Action   = ["rds:ModifyDBInstance", "rds:DescribeDBInstances"]
       Resource = "${local.arn}:rds:${local.in_region}:db:${local.database_identifier}"
     }] : s if w.database_init],
+    # The models ADX calls on Bedrock (bedrock_access): Claude, OpenAI's
+    # models (through Bedrock's OpenAI-compatible API, "Mantle") and the
+    # embedding models, directly or through a cross-region inference profile,
+    # which routes a request to the model in any of its regions.
+    [for s in [
+      {
+        Sid    = "BedrockModels"
+        Effect = "Allow"
+        Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+        Resource = concat(
+          [for m in local.bedrock_models : "${local.arn}:bedrock:*::foundation-model/${m}"],
+          ["${local.arn}:bedrock:*:${local.account_id}:inference-profile/*"],
+        )
+      },
+      {
+        Sid      = "BedrockOpenAI"
+        Effect   = "Allow"
+        Action   = ["bedrock-mantle:CreateInference"]
+        Resource = "${local.arn}:bedrock-mantle:*:${local.account_id}:project/*"
+      },
+    ] : s if w.bedrock && var.bedrock_access],
   ) }
+
+  # The model families ADX may call on Bedrock.
+  bedrock_models = ["anthropic.*", "openai.*", "cohere.embed-*", "amazon.titan-embed-*"]
 }
 
 resource "aws_iam_role" "task" {
@@ -247,7 +282,7 @@ resource "aws_iam_role" "task" {
 }
 
 resource "aws_iam_role_policy" "task" {
-  for_each = { for name, w in local.runtime_workloads : name => local.task_policies[name] if w.api_secrets != null || w.sessions || w.search != null || w.assume_sql_role || w.database_init }
+  for_each = { for name, w in local.runtime_workloads : name => local.task_policies[name] if local.has_task_policy[name] }
 
   name   = "adx"
   role   = aws_iam_role.task[each.key].id

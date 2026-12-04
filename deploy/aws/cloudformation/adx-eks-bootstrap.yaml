@@ -894,6 +894,21 @@ Resources:
         Value: generated
       - Key: managed-by
         Value: adx-aws-bootstrap
+  SecretAdxOidcClientSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: adx-oidc-client-secret
+      Description: Secret of the OAuth client at the OpenID Connect provider people sign in through, when it isn't
+        Google.
+      Tags:
+      - Key: adx-env
+        Value: OIDC_CLIENT_SECRET
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: adx-aws-bootstrap
   SecretAdxOpenaiApiKey:
     Type: AWS::SecretsManager::Secret
     DeletionPolicy: Retain
@@ -1114,7 +1129,7 @@ Outputs:
       Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/adx-manager"'
   BootstrapProvidedSecrets:
     Description: provided_secrets
-    Value: '{"ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key"}'
+    Value: '{"ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","OIDC_CLIENT_SECRET":"adx-oidc-client-secret","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key"}'
   BootstrapRegion:
     Description: region
     Value:
@@ -1129,10 +1144,10 @@ Outputs:
   BootstrapSecretArns:
     Description: secret_arns
     Value:
-      Fn::Sub: '{"ADX_INSTALLATION_ID":"${SecretAdxInstallationId}","ADX_LICENSE_KEY":"${SecretAdxLicenseKey}","ADX_SEALING_KEY":"${SecretAdxSealingKey}","ADX_SESHI_ADMIN_TOKEN":"${SecretAdxSeshiAdminToken}","ADX_SESHI_SERVICE_TOKEN":"${SecretAdxSeshiServiceToken}","ADX_SESHI_SQL_TOKEN":"${SecretAdxSeshiSqlToken}","ANTHROPIC_API_KEY":"${SecretAdxAnthropicApiKey}","GOOGLE_CLIENT_SECRET":"${SecretAdxGoogleClientSecret}","GOTRUE_JWT_KEYS":"${SecretAdxGotrueJwtKeys}","JWT_SECRET":"${SecretAdxJwtSecret}","LOCAL_TOKEN_ENCRYPTION_KEY":"${SecretAdxLocalTokenEncryptionKey}","OPENAI_API_KEY":"${SecretAdxOpenaiApiKey}","OPENAI_EMBEDDING_API_KEY":"${SecretAdxOpenaiEmbeddingApiKey}","POSTGRES_PASSWORD":"${SecretAdxPostgresPassword}","SUPABASE_API_KEY":"${SecretAdxSupabaseApiKey}","SUPABASE_AUTH_ADMIN_PASSWORD":"${SecretAdxSupabaseAuthAdminPassword}","SUPABASE_PUBLISHABLE_KEY":"${SecretAdxSupabasePublishableKey}"}'
+      Fn::Sub: '{"ADX_INSTALLATION_ID":"${SecretAdxInstallationId}","ADX_LICENSE_KEY":"${SecretAdxLicenseKey}","ADX_SEALING_KEY":"${SecretAdxSealingKey}","ADX_SESHI_ADMIN_TOKEN":"${SecretAdxSeshiAdminToken}","ADX_SESHI_SERVICE_TOKEN":"${SecretAdxSeshiServiceToken}","ADX_SESHI_SQL_TOKEN":"${SecretAdxSeshiSqlToken}","ANTHROPIC_API_KEY":"${SecretAdxAnthropicApiKey}","GOOGLE_CLIENT_SECRET":"${SecretAdxGoogleClientSecret}","GOTRUE_JWT_KEYS":"${SecretAdxGotrueJwtKeys}","JWT_SECRET":"${SecretAdxJwtSecret}","LOCAL_TOKEN_ENCRYPTION_KEY":"${SecretAdxLocalTokenEncryptionKey}","OIDC_CLIENT_SECRET":"${SecretAdxOidcClientSecret}","OPENAI_API_KEY":"${SecretAdxOpenaiApiKey}","OPENAI_EMBEDDING_API_KEY":"${SecretAdxOpenaiEmbeddingApiKey}","POSTGRES_PASSWORD":"${SecretAdxPostgresPassword}","SUPABASE_API_KEY":"${SecretAdxSupabaseApiKey}","SUPABASE_AUTH_ADMIN_PASSWORD":"${SecretAdxSupabaseAuthAdminPassword}","SUPABASE_PUBLISHABLE_KEY":"${SecretAdxSupabasePublishableKey}"}'
   BootstrapSecretNames:
     Description: secret_names
-    Value: '{"ADX_INSTALLATION_ID":"adx-installation-id","ADX_LICENSE_KEY":"adx-license-key","ADX_SEALING_KEY":"adx-sealing-key","ADX_SESHI_ADMIN_TOKEN":"adx-seshi-admin-token","ADX_SESHI_SERVICE_TOKEN":"adx-seshi-service-token","ADX_SESHI_SQL_TOKEN":"adx-seshi-sql-token","ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","GOTRUE_JWT_KEYS":"adx-gotrue-jwt-keys","JWT_SECRET":"adx-jwt-secret","LOCAL_TOKEN_ENCRYPTION_KEY":"adx-local-token-encryption-key","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key","POSTGRES_PASSWORD":"adx-postgres-password","SUPABASE_API_KEY":"adx-supabase-api-key","SUPABASE_AUTH_ADMIN_PASSWORD":"adx-supabase-auth-admin-password","SUPABASE_PUBLISHABLE_KEY":"adx-supabase-publishable-key"}'
+    Value: '{"ADX_INSTALLATION_ID":"adx-installation-id","ADX_LICENSE_KEY":"adx-license-key","ADX_SEALING_KEY":"adx-sealing-key","ADX_SESHI_ADMIN_TOKEN":"adx-seshi-admin-token","ADX_SESHI_SERVICE_TOKEN":"adx-seshi-service-token","ADX_SESHI_SQL_TOKEN":"adx-seshi-sql-token","ANTHROPIC_API_KEY":"adx-anthropic-api-key","GOOGLE_CLIENT_SECRET":"adx-google-client-secret","GOTRUE_JWT_KEYS":"adx-gotrue-jwt-keys","JWT_SECRET":"adx-jwt-secret","LOCAL_TOKEN_ENCRYPTION_KEY":"adx-local-token-encryption-key","OIDC_CLIENT_SECRET":"adx-oidc-client-secret","OPENAI_API_KEY":"adx-openai-api-key","OPENAI_EMBEDDING_API_KEY":"adx-openai-embedding-api-key","POSTGRES_PASSWORD":"adx-postgres-password","SUPABASE_API_KEY":"adx-supabase-api-key","SUPABASE_AUTH_ADMIN_PASSWORD":"adx-supabase-auth-admin-password","SUPABASE_PUBLISHABLE_KEY":"adx-supabase-publishable-key"}'
   BootstrapSeshiSqlRoleArn:
     Description: seshi_sql_role_arn
     Value:

@@ -26,9 +26,10 @@ Pods read two Secrets: `adx-secrets` (everything but seshi's tokens) and
 `adx-seshi-tokens`. `secrets.provider` says how they are filled:
 
 - `kubernetes`: create `adx-secrets` with what only you can give
-  (`POSTGRES_PASSWORD`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-  `ADX_LICENSE_KEY`, `GOOGLE_CLIENT_SECRET`, and `OPENAI_EMBEDDING_API_KEY`
-  with `separateEmbeddingKey`). The init job adds the generated keys and the
+  (`POSTGRES_PASSWORD`, `ADX_LICENSE_KEY`, `GOOGLE_CLIENT_SECRET` or, with
+  `oidc`, `OIDC_CLIENT_SECRET`, the model keys in `llm.apiKeys`, and
+  `OPENAI_EMBEDDING_API_KEY` with
+  `separateEmbeddingKey`). The init job adds the generated keys and the
   seshi-tokens job makes `adx-seshi-tokens`. Needs
   `database.passwordMode: provided`.
 - `external-secrets`: the External Secrets Operator copies both from your
@@ -38,6 +39,60 @@ Pods read two Secrets: `adx-secrets` (everything but seshi's tokens) and
 
 The api and worker wait for `adx-seshi-tokens`: the kubelet retries until the
 seshi-tokens job has made it.
+
+## Model providers
+
+By default the api and worker call OpenAI and Anthropic with
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. `llm` picks another provider:
+
+```yaml
+llm:
+  provider: bedrock      # or vertex, azure, openrouter
+  apiKeys: []            # Bedrock and Vertex sign in as the pod's identity
+```
+
+- **Bedrock**: set the AWS bootstrap's `bedrock_access`, which gives
+  `adx-api` and `adx-worker` an EKS Pod Identity role that may call the
+  models (in `cloudRegion`). Request access to the models in the Bedrock console.
+- **Vertex AI**: set the GCP bootstrap's `vertex_ai_access` (on GKE it gives
+  `adx-api` and `adx-worker` Workload Identity accounts; pass its
+  `service_account_annotations` on to adx-k8s-bootstrap), and
+  `GOOGLE_CLOUD_PROJECT` (and `GOOGLE_CLOUD_LOCATION`, default `global`) in
+  `env`. Enable Claude and OpenAI's models in Model Garden.
+- **Azure AI Foundry**: `AZURE_AI_FOUNDRY_ENDPOINT` and
+  `AZURE_AI_FOUNDRY_DEPLOYMENTS` in `env`, and either
+  `AZURE_AI_FOUNDRY_API_KEY` in `apiKeys` or Azure Workload Identity
+  (`azureWorkloadIdentity: true`, with the managed identity's client ID as
+  the `azure.workload.identity/client-id` annotation of `api` and `worker` in
+  adx-k8s-bootstrap's `service_account_annotations`; its default
+  `cloud_token_audiences` already allow Azure's token).
+- **OpenRouter**: `apiKeys: [OPENROUTER_API_KEY]`.
+
+`claudeProvider` and `gptProvider` set one model family's provider, and
+`embeddingProvider` and `embeddingModel` the embeddings'. Keys left out of
+`apiKeys` are neither read nor needed in your secret store. On AWS and GCP,
+add `OPENROUTER_API_KEY` or `AZURE_AI_FOUNDRY_API_KEY` to `extra_secrets`
+(adx-aws-bootstrap's, or the GCP base module's) first. The ecs and cloudrun
+modules take the same settings as their `llm` variable.
+
+## Sign-in
+
+People sign in through one identity provider. `googleClientId` is a Google
+Workspace OAuth client, whose secret is `GOOGLE_CLIENT_SECRET`. `oidc` names
+Okta, Microsoft Entra or any other OpenID Connect provider instead, whose
+client's secret is `OIDC_CLIENT_SECRET`: a job gives it to the auth service
+after each install and upgrade. Either client's redirect URI is
+`<url>/auth/v1/callback`. The auth service reads an OpenID Connect provider's
+discovery document, so it has to reach the provider at a public https address.
+Change the provider with `--wait`, as under Installing: the job has to reach
+the auth service's new pods.
+
+After you change `OIDC_CLIENT_SECRET` (and, with `external-secrets`, once the
+operator has copied it into `adx-secrets`), run the job again:
+
+```sh
+kubectl -n adx create job --from=cronjob/adx-sign-in adx-sign-in-$(date +%s)
+```
 
 ## Installing
 
@@ -55,7 +110,7 @@ Balancer Controller), `examples/values-gke.yaml` (Cloud SQL, Secret Manager,
 Workload Identity, a GKE Gateway the chart makes, with its policies as
 `extraObjects`) and `examples/values-generic.yaml` (your own Postgres,
 Kubernetes Secrets, S3-compatible storage) show each setting in use. Then,
-once, let the next Google sign-in become the first admin:
+once, let the next sign-in become the first admin:
 
 ```sh
 kubectl -n adx create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)

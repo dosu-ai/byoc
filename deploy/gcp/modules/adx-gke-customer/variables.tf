@@ -42,7 +42,7 @@ variable "pull_mode" {
 }
 
 variable "node_service_account" {
-  description = "The service account the cluster's nodes run as. It may then pull from ADX's image repositories (adx-*) in this project and region, and read nothing else in Artifact Registry. A mirror elsewhere (another project, region or multi-region) needs its own grant. Null if the nodes can already pull."
+  description = "The service account the cluster's nodes run as. It may then pull ADX's image, and read every Artifact Registry repository in this project. A mirror in another project needs its own grant. Null if the nodes can already pull."
   type        = string
   default     = null
 }

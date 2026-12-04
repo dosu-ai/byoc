@@ -382,8 +382,8 @@ run "secrets_are_created_empty" {
   }
 
   assert {
-    condition     = length(aws_secretsmanager_secret.this) == 18
-    error_message = "Expected ADX's 17 secrets and the extra one."
+    condition     = length(aws_secretsmanager_secret.this) == 19
+    error_message = "Expected ADX's 18 secrets and the extra one."
   }
 
   assert {
@@ -397,6 +397,7 @@ run "secrets_are_created_empty" {
       ANTHROPIC_API_KEY        = "adx-anthropic-api-key"
       OPENAI_EMBEDDING_API_KEY = "adx-openai-embedding-api-key"
       GOOGLE_CLIENT_SECRET     = "adx-google-client-secret"
+      OIDC_CLIENT_SECRET       = "adx-oidc-client-secret"
       GITHUB_TOKEN             = "adx-github-token"
     }
     error_message = "The provided secrets are the LLM keys and the extra ones; Dosu writes the license key."
@@ -774,4 +775,55 @@ run "refuses_another_clusters_oidc_provider" {
   }
 
   expect_failures = [data.aws_eks_cluster.this[0]]
+}
+
+run "bedrock_access" {
+  command = apply
+
+  variables {
+    bedrock_access = true
+  }
+
+  # The API and the worker call Bedrock's models, in any region, and nothing
+  # else does.
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_role_policy.task["api"].policy).Statement : s.Resource
+      ])) == toset([
+      "arn:aws:bedrock:*::foundation-model/anthropic.*",
+      "arn:aws:bedrock:*::foundation-model/openai.*",
+      "arn:aws:bedrock:*::foundation-model/cohere.embed-*",
+      "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-*",
+      "arn:aws:bedrock:*:123456789012:inference-profile/*",
+      "arn:aws:bedrock-mantle:*:123456789012:project/*",
+    ])
+    error_message = "With bedrock_access the API's task role reaches Bedrock's models only."
+  }
+  assert {
+    condition     = contains(keys(aws_iam_role_policy.task), "worker") && !contains(keys(aws_iam_role_policy.task), "dashboard")
+    error_message = "With bedrock_access the worker gets Bedrock too, and the dashboard nothing."
+  }
+  assert {
+    condition     = alltrue([for name in ["seshi", "seshi_worker", "migrate"] : !strcontains(aws_iam_role_policy.task[name].policy, "bedrock")])
+    error_message = "Only the API and the worker reach Bedrock."
+  }
+}
+
+run "eks_bedrock_access" {
+  command = apply
+
+  variables {
+    runtime        = "eks"
+    bedrock_access = true
+    eks = {
+      cluster_name      = "prod"
+      oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-west-2.amazonaws.com/id/ABCDEF"
+    }
+  }
+
+  # On EKS the API and the worker get a Pod Identity role for Bedrock.
+  assert {
+    condition     = toset(keys(aws_iam_role.task)) == toset(["api", "worker", "seshi", "seshi_worker", "migrate"])
+    error_message = "On EKS with bedrock_access the API and the worker get a role."
+  }
 }

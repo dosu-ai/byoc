@@ -1,0 +1,19 @@
+# Sign-in through an OpenID Connect provider instead of Google, on the kind
+# test's other values (kind-values.yaml), for the chart's lint and render.
+database:
+  host: postgres.adx-fixtures.svc
+  sslmode: disable
+  passwordMode: provided
+secrets:
+  provider: kubernetes
+oidc:
+  provider: oidc
+  issuer: https://sso.example.com
+  clientId: adx
+  name: Example SSO
+seshi:
+  storeUrl: s3://adx/seshi
+  region: us-east-1
+  endpoint: http://s3.adx-fixtures.svc:9000
+  staticKeys:
+    enabled: true

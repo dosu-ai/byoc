@@ -70,8 +70,39 @@ ready without the tokens, come last, with the claim they mount. */}}
 {{- end }}
 
 {{- define "adx.allSecrets" -}}
-{{- $all := concat (include "adx.generatedSecrets" . | fromJsonArray) (list "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "ADX_LICENSE_KEY" "OPENAI_EMBEDDING_API_KEY" "GOOGLE_CLIENT_SECRET") -}}
+{{- $all := concat (include "adx.generatedSecrets" . | fromJsonArray) (include "adx.llmSecrets" . | fromJsonArray) (list "ADX_LICENSE_KEY" "OPENAI_EMBEDDING_API_KEY" "GOOGLE_CLIENT_SECRET" "OIDC_CLIENT_SECRET") -}}
 {{- $all | toJson -}}
+{{- end }}
+
+{{/* The model providers' keys; the api and worker read those in llm.apiKeys. */}}
+{{- define "adx.llmSecrets" -}}
+{{- list "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "OPENROUTER_API_KEY" "AZURE_AI_FOUNDRY_API_KEY" | toJson -}}
+{{- end }}
+
+{{/* The identity provider people sign in through when it isn't Google: okta, entra or oidc. Empty for Google.
+People sign in through one: googleClientId or oidc, not both, not neither. */}}
+{{- define "adx.oidcProvider" -}}
+{{- with .Values.oidc.provider -}}
+{{- if $.Values.googleClientId }}{{ fail "googleClientId and oidc.provider are both set: people sign in through one identity provider" }}{{ end -}}
+{{- $_ := required "oidc.issuer is required: the Okta domain, the Microsoft Entra tenant ID or the provider's issuer" $.Values.oidc.issuer -}}
+{{- $_ := required "oidc.clientId is required: the OAuth client's ID" $.Values.oidc.clientId -}}
+{{- if eq . "oidc" }}{{ $_ := required "oidc.name is required with provider oidc: the name on the sign-in button" $.Values.oidc.name }}{{ end -}}
+{{- . -}}
+{{- else -}}
+{{- $_ := required "googleClientId or oidc.provider is required: the identity provider people sign in through" .Values.googleClientId -}}
+{{- end -}}
+{{- end }}
+
+{{/* The provided secrets this installation has no use for: they may be missing, and nothing reads them.
+The other identity provider's secret, the model keys not in llm.apiKeys, and the embedding key without
+separateEmbeddingKey. */}}
+{{- define "adx.unusedSecrets" -}}
+{{- $unused := list (ternary "GOOGLE_CLIENT_SECRET" "OIDC_CLIENT_SECRET" (ne (include "adx.oidcProvider" .) "")) -}}
+{{- range (include "adx.llmSecrets" . | fromJsonArray) -}}
+{{- if not (has . $.Values.llm.apiKeys) }}{{ $unused = append $unused . }}{{ end -}}
+{{- end -}}
+{{- if not .Values.separateEmbeddingKey }}{{ $unused = append $unused "OPENAI_EMBEDDING_API_KEY" }}{{ end -}}
+{{- $unused | toJson -}}
 {{- end }}
 
 {{/* ADX_SECRETS for the jobs: {VARIABLE: NAME} in the store they write. */}}
@@ -85,8 +116,9 @@ ready without the tokens, come last, with the claim they mount. */}}
 {{- $names | toJson -}}
 {{- else -}}
 {{- $names := .Values.secrets.externalSecrets.names -}}
+{{- $unused := include "adx.unusedSecrets" . | fromJsonArray -}}
 {{- range (include "adx.allSecrets" . | fromJsonArray) -}}
-{{- if and (not (hasKey $names .)) (or $.Values.separateEmbeddingKey (ne . "OPENAI_EMBEDDING_API_KEY")) -}}
+{{- if and (not (hasKey $names .)) (not (has . $unused)) -}}
 {{- fail (printf "secrets.externalSecrets.names lacks %s: the cloud bootstrap's outputs list every secret's name" .) -}}
 {{- end -}}
 {{- end -}}
@@ -203,6 +235,10 @@ securityContext:
 http://adx-seshi.{{ .Release.Namespace }}.svc:7200
 {{- end }}
 
+{{- define "adx.authInternalUrl" -}}
+http://adx-auth.{{ .Release.Namespace }}.svc:9999
+{{- end }}
+
 {{/* seshi's files: its config (a ConfigMap) and sealing key (a key of adx-secrets). */}}
 {{- define "adx.seshiKeyFile" -}}/var/run/adx/seshi-key/sealing.key{{- end }}
 
@@ -286,12 +322,20 @@ http://adx-seshi.{{ .Release.Namespace }}.svc:7200
 -}}
 {{- with .Values.openaiBaseUrl }}{{ $_ := set $env "OPENAI_BASE_URL" . }}{{ end -}}
 {{- with .Values.anthropicBaseUrl }}{{ $_ := set $env "ANTHROPIC_BASE_URL" . }}{{ end -}}
+{{- with .Values.cloudRegion }}{{ $_ := set $env "AWS_REGION" . }}{{ end -}}
+{{- with .Values.llm.provider }}{{ $_ := set $env "ADX_LLM_PROVIDER" . }}{{ end -}}
+{{- with .Values.llm.claudeProvider }}{{ $_ := set $env "ADX_CLAUDE_PROVIDER" . }}{{ end -}}
+{{- with .Values.llm.gptProvider }}{{ $_ := set $env "ADX_GPT_PROVIDER" . }}{{ end -}}
+{{- with .Values.llm.embeddingProvider }}{{ $_ := set $env "ADX_EMBEDDING_PROVIDER" . }}{{ end -}}
+{{- with .Values.llm.embeddingModel }}{{ $_ := set $env "ADX_EMBEDDING_MODEL" . }}{{ end -}}
+{{- range $k, $v := .Values.llm.env }}{{ if not (hasKey $env $k) }}{{ $_ := set $env $k (toString $v) }}{{ end }}{{ end -}}
 {{- include "adx.databaseEnv" . }}
 {{- range $k := keys $env | sortAlpha }}
 - name: {{ $k }}
   value: {{ get $env $k | quote }}
 {{- end }}
-{{- $keys := list "POSTGRES_PASSWORD" "JWT_SECRET" "SUPABASE_API_KEY" "SUPABASE_PUBLISHABLE_KEY" "LOCAL_TOKEN_ENCRYPTION_KEY" "OPENAI_API_KEY" "ANTHROPIC_API_KEY" "ADX_LICENSE_KEY" "ADX_INSTALLATION_ID" -}}
+{{- $keys := list "POSTGRES_PASSWORD" "JWT_SECRET" "SUPABASE_API_KEY" "SUPABASE_PUBLISHABLE_KEY" "LOCAL_TOKEN_ENCRYPTION_KEY" -}}
+{{- $keys = concat $keys .Values.llm.apiKeys (list "ADX_LICENSE_KEY" "ADX_INSTALLATION_ID") -}}
 {{- if .Values.separateEmbeddingKey }}{{ $keys = append $keys "OPENAI_EMBEDDING_API_KEY" }}{{ end -}}
 {{- range $keys }}
 {{ include "adx.secretEnv" (dict "name" . "secret" $secret) }}

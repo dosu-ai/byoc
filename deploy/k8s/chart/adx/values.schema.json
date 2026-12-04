@@ -142,6 +142,24 @@
     "googleClientId": {
       "type": "string"
     },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": ["", "okta", "entra", "oidc"]
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
     "firstAdmin": {
       "type": "object",
       "additionalProperties": false,
@@ -160,6 +178,29 @@
     },
     "anthropicBaseUrl": {
       "type": "string"
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "enum": ["", "openai", "anthropic", "bedrock", "vertex", "azure", "openrouter"] },
+        "claudeProvider": { "enum": ["", "anthropic", "bedrock", "vertex", "azure", "openrouter"] },
+        "gptProvider": { "enum": ["", "openai", "bedrock", "vertex", "azure", "openrouter"] },
+        "embeddingProvider": { "enum": ["", "openai", "bedrock", "vertex", "azure", "openrouter"] },
+        "embeddingModel": { "type": "string" },
+        "apiKeys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "AZURE_AI_FOUNDRY_API_KEY"]
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "azureWorkloadIdentity": { "type": "boolean" }
+      }
     },
     "seshi": {
       "type": "object",

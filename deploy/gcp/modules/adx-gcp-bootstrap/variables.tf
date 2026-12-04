@@ -53,10 +53,10 @@ variable "gke" {
     - pull_mode: your own Argo CD or Flux installs the chart, and adx-manager
       gets no access to the cluster.
     - node_service_account: the service account the cluster's nodes run as.
-      It gets roles/artifactregistry.reader on ADX's image repositories
-      (adx-*, in this project and region) only, so the nodes can pull ADX's
-      image. A mirror elsewhere needs its own grant. Null if they already
-      can.
+      It gets roles/artifactregistry.reader on this project, so the nodes
+      can pull ADX's image (and read the project's other Artifact Registry
+      repositories). A mirror in another project needs its own grant. Null
+      if they already can.
     The cluster must exist first: the bootstrap reads it, and the Workload
     Identity bindings need the pool its first cluster creates.
   EOT
@@ -181,4 +181,10 @@ variable "labels" {
   description = "Labels for the resources the bootstrap creates."
   type        = map(string)
   default     = {}
+}
+
+variable "vertex_ai_access" {
+  description = "Let the API and the worker call models on Vertex AI in this project as their own service accounts (roles/aiplatform.user), and turn the Vertex AI API on. Set it when ADX reaches its models or embeddings on Vertex AI (the app module's llm.provider = \"vertex\"). Enabling each partner model (Claude, OpenAI's) in Model Garden is yours to do: it accepts the model's terms."
+  type        = bool
+  default     = false
 }

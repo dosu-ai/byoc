@@ -3,6 +3,11 @@
 # workloads that run as these accounts.
 
 locals {
+  # The API and the worker call the models on Vertex AI as themselves when
+  # ADX reaches its models there (vertex_ai_access): Claude, OpenAI's partner
+  # models and Gemini's embeddings, in this project only.
+  vertex_roles = var.vertex_ai_access ? ["roles/aiplatform.user"] : []
+
   # Every workload writes logs, metrics and traces.
   observability_roles = [
     "roles/logging.logWriter",
@@ -21,7 +26,7 @@ locals {
   all_runtime_accounts = {
     api = {
       display_name = "ADX API"
-      roles        = ["roles/cloudsql.client"]
+      roles        = concat(local.gke ? [] : ["roles/cloudsql.client"], local.vertex_roles)
       reads        = ["*"]
       writes       = null
       sessions     = false
@@ -30,7 +35,7 @@ locals {
     }
     worker = {
       display_name = "ADX DBOS worker"
-      roles        = ["roles/cloudsql.client"]
+      roles        = concat(local.gke ? [] : ["roles/cloudsql.client"], local.vertex_roles)
       reads        = ["*"]
       writes       = null
       sessions     = false
@@ -117,11 +122,15 @@ locals {
   # On Cloud Run every workload has an account. On GKE only those that call
   # Google's APIs do: the others get their secrets from the namespace and
   # reach Cloud SQL by its private IP with a password.
-  gke_accounts = ["seshi", "seshi_worker", "seshi_sql", "migrate", "secrets"]
+  # The API and the worker call Google's APIs only for Vertex AI's models
+  # (vertex_ai_access), and on GKE their accounts hold that role alone.
+  gke_accounts = concat(["seshi", "seshi_worker", "seshi_sql", "migrate", "secrets"], var.vertex_ai_access ? ["api", "worker"] : [])
   runtime_accounts = {
     for name, account in local.all_runtime_accounts : name => account
     if local.gke ? contains(local.gke_accounts, name) : name != "secrets"
   }
+  # On GKE the API and the worker get their secrets from the namespace.
+  reads_secrets = { for name, account in local.runtime_accounts : name => length(account.reads) > 0 && !(local.gke && contains(["api", "worker"], name)) }
 
   secrets_path = "projects/${local.project_number}/secrets/${local.secret_prefix}"
 
@@ -134,7 +143,7 @@ locals {
     expression = account.reads == ["*"] ? "resource.name.startsWith(\"${local.secrets_path}\")" : join(" || ", [
       for env in account.reads : "resource.name.startsWith(\"${local.secrets_path}${lower(replace(trimprefix(env, "ADX_"), "_", "-"))}/\")"
     ])
-  } if length(account.reads) > 0 }
+  } if local.reads_secrets[name] }
   sessions_condition = {
     title       = "ADX session bucket only"
     description = "The bucket ${local.session_bucket_name} and its objects"
@@ -153,7 +162,7 @@ locals {
         role      = role
         condition = null
       } },
-      length(account.reads) == 0 ? {} : { "${name} roles/secretmanager.secretAccessor" = {
+      !local.reads_secrets[name] ? {} : { "${name} roles/secretmanager.secretAccessor" = {
         account   = name
         role      = "roles/secretmanager.secretAccessor"
         condition = local.read_conditions[name]

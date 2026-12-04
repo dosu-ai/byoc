@@ -1,7 +1,7 @@
 {{- if .Values.networkPolicy.enabled -}}
 {{- $from := dict
   "dashboard" (list "gateway")
-  "auth" (list "gateway")
+  "auth" (list "gateway" "sign-in")
   "api" (list "gateway" "dashboard")
   "seshi" (list "gateway" "api" "worker" "seshi-tokens")
 -}}

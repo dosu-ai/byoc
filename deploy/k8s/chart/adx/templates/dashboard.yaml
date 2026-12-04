@@ -31,9 +31,16 @@ spec:
             # The dashboard's server calls the API directly, in the cluster.
             - { name: DOSU_API_URL, value: "http://adx-api.{{ .Release.Namespace }}.svc:7001" }
             - { name: SUPABASE_URL, value: {{ $url | quote }} }
-            # Google sign-in sends people back to /auth/callback here.
+            # The sign-in sends people back to /auth/callback here.
             - { name: FRONTEND_APP_BASE_URL, value: {{ $url | quote }} }
             - { name: SUPABASE_PUBLIC_URL, value: {{ $url | quote }} }
+            {{- with include "adx.oidcProvider" . }}
+            # Which provider the sign-in page names (apps/dashboard/lib/auth.ts).
+            - { name: OIDC_PROVIDER, value: {{ . | quote }} }
+            {{- if eq . "oidc" }}
+            - { name: OIDC_NAME, value: {{ $.Values.oidc.name | quote }} }
+            {{- end }}
+            {{- end }}
             {{- include "adx.secretEnv" (dict "name" "SUPABASE_PUBLISHABLE_KEY" "secret" (include "adx.secret" .)) | nindent 12 }}
           ports:
             - { name: http, containerPort: 3000 }

@@ -3,7 +3,11 @@
 #
 #   gke-preflight.sh before --project P --cluster NAME --location L --domain ADX_DOMAIN [options]
 #     Before the bootstrap: checks the cluster, its project and its way out,
-#     and prints H2, the environment report, ready to send.
+#     and prints H2, the environment report, ready to send. With
+#     --sign-in-host HOST, the way out is checked to the identity provider
+#     people sign in through when it isn't Google, in place of Google's
+#     sign-in: the Okta domain, login.microsoftonline.com for Microsoft
+#     Entra, or the host of another provider's issuer.
 #   gke-preflight.sh after --project P --cluster NAME --location L --bootstrap-dir DIR
 #     After adx-gke-customer: checks the SecretStore is Valid and the
 #     ServiceAccounts are annotated, writes adx-bootstrap.json, and prints H5.
@@ -19,19 +23,31 @@
 #   ./gke-preflight.sh before --project acme-adx --cluster prod --location us-central1 \
 #     --domain adx.example.com > h2.txt
 #
+# ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
+# api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
+# AI set it empty, and the others' empty secrets are not failures.
 # Needs bash, gcloud and jq, kubectl but for "secrets", and tofu or terraform
 # for "after".
 # Exits 1 if a required check fails.
 set -euo pipefail
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# Whether $1 is a model API key the installation doesn't read (ADX_MODEL_KEYS).
+unused_model_key() {
+  case $1 in OPENAI_API_KEY | ANTHROPIC_API_KEY | OPENROUTER_API_KEY | AZURE_AI_FOUNDRY_API_KEY) ;; *) return 1 ;; esac
+  [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
+}
+
+# The variable a secret ID holds: adx-openai-api-key is OPENAI_API_KEY.
+secret_env() { local e=${1#adx-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
+
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after || $mode == secrets ]] || usage 1
 shift
 
 project="" cluster="" location="" domain="" dns="delegate" alerts="" workspace=""
-image="ghcr.io" dosu_cidrs="" bootstrap_dir="" check_ns="default" first_admin=""
+image="ghcr.io" dosu_cidrs="" bootstrap_dir="" check_ns="default" first_admin="" sign_in_host=""
 while (($#)); do
   [[ $1 == -h || $1 == --help ]] && usage
   (($# >= 2)) || { echo "$1 needs a value" >&2; usage 1; }
@@ -44,6 +60,7 @@ while (($#)); do
     --alert-emails) alerts=$2 ;;
     --workspace-domains) workspace=$2 ;;
     --first-admin-email) first_admin=$2 ;;
+    --sign-in-host) sign_in_host=$2 ;;
     --image-source) image=$2 ;;
     --dosu-cidrs) dosu_cidrs=$2 ;;
     --bootstrap-dir) bootstrap_dir=$2 ;;
@@ -54,6 +71,7 @@ while (($#)); do
 done
 [[ -n $project ]] || project=$(gcloud config get-value project 2> /dev/null || true)
 [[ -n $project && -n $cluster && -n $location ]] || { echo "--project, --cluster and --location are required" >&2; exit 1; }
+[[ -z $sign_in_host || $sign_in_host =~ ^[A-Za-z0-9.-]+$ ]] || { echo "--sign-in-host must be a host name, such as acme.okta.com" >&2; exit 1; }
 
 failed=0
 ok() { printf '  ok    %s\n' "$*" >&2; }
@@ -96,9 +114,12 @@ pool="$project.svc.id.goog"
 # The provided secrets, by Secret Manager ID: the base module labels them,
 # extra_secrets included. Before it has run, the ones every installation has.
 # The license key is Dosu's. The embedding key is needed only with
-# separate_embedding_key, so an empty one is a warning.
+# separate_embedding_key, so an empty one is a warning. People sign in
+# through one identity provider, so one of the two clients' secrets has a
+# value and the other stays empty.
 provided=(adx-openai-api-key adx-anthropic-api-key adx-google-client-secret)
 embedding=adx-openai-embedding-api-key
+clients=" adx-google-client-secret adx-oidc-client-secret "
 
 # Whether the IPv4 CIDR $1 lies inside one of the comma-separated CIDRs $2.
 covered() {
@@ -122,13 +143,14 @@ has_version() {
 
 secrets() {
   echo "Checking ADX's secrets in $project" >&2
-  local s when set_list="" labelled
+  local s when set_list="" labelled client=""
   labelled=$(g secrets list --filter 'labels.adx-secret-source=provided' --format 'value(name.basename())' 2> /dev/null || true)
   if [[ -n $labelled ]]; then
     provided=()
     while read -r s; do provided+=("$s"); done <<< "$labelled" # bash 3.2 has no mapfile
   fi
   for s in "${provided[@]}" adx-license-key; do
+    if unused_model_key "$(secret_env "$s")"; then ok "$s not read (ADX_MODEL_KEYS)"; continue; fi
     if [[ $s == "$embedding" ]]; then
       if has_version "$s"; then ok "$s set"; set_list+="$s; "; else warn "$s has no value: fill it only with separate_embedding_key"; fi
     elif ! g secrets describe "$s" --format 'value(name)' > /dev/null 2>&1; then
@@ -136,12 +158,14 @@ secrets() {
     elif has_version "$s"; then
       when=$(g secrets versions list "$s" --filter 'state=ENABLED' --limit 1 --sort-by '~createTime' --format 'value(createTime)')
       ok "$s set $when"; set_list+="$s $when; "
+      [[ $clients != *" $s "* ]] || client=$s
     elif [[ $s == adx-license-key ]]; then
       fail "$s has no value: Dosu writes it (H3); ask Dosu"
-    else
+    elif [[ $clients != *" $s "* ]]; then
       fail "$s has no value"
     fi
   done
+  [[ -n $client ]] || fail "adx-google-client-secret and adx-oidc-client-secret have no value: fill the one for your identity provider"
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << MSG
 H3 done: our secrets are set
@@ -327,10 +351,13 @@ if [[ $dns == zone:* ]]; then
 fi
 
 echo "Checking the way out, from a pod in $check_ns" >&2
+# Google's sign-in, or the identity provider --sign-in-host names.
+sign_in="https://accounts.google.com https://oauth2.googleapis.com"
+[[ -z $sign_in_host ]] || sign_in="https://$sign_in_host"
 # The pod's shell expands $u, not this one.
 # shellcheck disable=SC2016
 egress=$(kubectl run "adx-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
-  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com https://accounts.google.com https://oauth2.googleapis.com https://secretmanager.googleapis.com https://ghcr.io/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || true; done"]}]}}' 2> /dev/null || true)
+  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com '"$sign_in"' https://secretmanager.googleapis.com https://ghcr.io/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || true; done"]}]}}' 2> /dev/null || true)
 blocked=""
 while read -r url code; do
   [[ -z $url ]] && continue
@@ -372,9 +399,9 @@ Private services access: $psa
 Binary Authorization: cluster $binauthz_mode, project policy $project_policy
 ADX's domain: $domain
 DNS plan: $dns
-Google Workspace domain(s): ${workspace:-?}
+$([[ -n $sign_in_host ]] && echo "Sign-in host: $sign_in_host" || echo "Google Workspace domain(s): ${workspace:-?}")
 Alert emails: ${alerts:-?}
-First admin's email: ${first_admin:-none (the sign-in job on the day)}
+First admin's email: ${first_admin:-none (the first-admin job on the day)}
 Image source: $image
 Egress check: $([[ -z $blocked ]] && echo pass || echo "blocked: $blocked")
 Preflight: $([[ $failed == 0 ]] && echo "all required checks passed" || echo "FAILED, see above")

@@ -3,7 +3,10 @@
 #
 #   eks-preflight.sh before --cluster NAME --domain ADX_DOMAIN [options]
 #     Before the bootstraps: checks the cluster and its way out, and prints
-#     H2, the environment report, ready to send.
+#     H2, the environment report, ready to send. --sign-in-host HOST when
+#     people sign in through a provider other than Google (the Okta domain,
+#     login.microsoftonline.com, or the host of the provider's issuer): the
+#     way out is checked to HOST instead of Google's sign-in.
 #   eks-preflight.sh after --cluster NAME --bootstrap-dir DIR
 #     After both bootstraps: checks the secrets have values and the
 #     SecretStore is Valid, writes adx-bootstrap.json, and prints H5.
@@ -16,11 +19,20 @@
 #
 #   ./eks-preflight.sh before --cluster prod --domain adx.example.com > h2.txt
 #
+# ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
+# api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
+# AI set it empty, and the others' empty secrets are not failures.
 # Needs bash, the AWS CLI v2, kubectl and jq (and tofu or terraform for
 # "after"). Exits 1 if a required check fails.
 set -euo pipefail
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# Whether $1 is a model API key the installation doesn't read (ADX_MODEL_KEYS).
+unused_model_key() {
+  case $1 in OPENAI_API_KEY | ANTHROPIC_API_KEY | OPENROUTER_API_KEY | AZURE_AI_FOUNDRY_API_KEY) ;; *) return 1 ;; esac
+  [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
+}
+
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after ]] || usage 1
@@ -28,7 +40,7 @@ shift
 
 cluster="" domain="" dns="delegate" alerts="" workspace="" image="961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx"
 default_image=$image
-dosu_cidrs="" bootstrap_dir="" bootstrap_stack="" check_ns="default" first_admin=""
+dosu_cidrs="" bootstrap_dir="" bootstrap_stack="" check_ns="default" first_admin="" sign_in_host=""
 region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
 while (($#)); do
   case $1 in
@@ -39,6 +51,7 @@ while (($#)); do
     --alert-emails) alerts=$2 ;;
     --workspace-domains) workspace=$2 ;;
     --first-admin-email) first_admin=$2 ;;
+    --sign-in-host) sign_in_host=$2 ;;
     --image-source) image=$2 ;;
     --dosu-cidrs) dosu_cidrs=$2 ;;
     --bootstrap-dir) bootstrap_dir=$2 ;;
@@ -54,6 +67,7 @@ done
 # REGISTRY/REPOSITORY.
 registry=${image%%/*}
 [[ $image == */* && $registry =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?$ ]] || { echo "--image-source $image isn't REGISTRY/REPOSITORY, like $default_image" >&2; usage 1; }
+[[ -z $sign_in_host || $sign_in_host =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "--sign-in-host $sign_in_host isn't a host name, like acme.okta.com" >&2; usage 1; }
 [[ -n $cluster ]] || { echo "--cluster is required" >&2; exit 1; }
 [[ -n $region ]] || region=$(aws configure get region || true)
 [[ -n $region ]] || { echo "--region (or AWS_REGION) is required" >&2; exit 1; }
@@ -90,10 +104,11 @@ after() {
   printf '%s\n' "$out" > adx-bootstrap.json
   ok "wrote adx-bootstrap.json (ARNs and names only)"
 
-  local name secret set_list=""
+  local name secret set_list="" sign_in=""
   for name in $(jq -r '.provided_secrets | keys[]' <<< "$out"); do
     secret=$(jq -r --arg n "$name" '.provided_secrets[$n]' <<< "$out")
     case $name in OPENAI_EMBEDDING_API_KEY) continue ;; esac
+    if unused_model_key "$name"; then ok "$secret not read (ADX_MODEL_KEYS)"; continue; fi
     # A secret created without a value has no version yet; LastChangedDate
     # alone doesn't tell.
     local versions changed
@@ -101,11 +116,18 @@ after() {
     read -r versions changed < <(aws secretsmanager describe-secret --secret-id "$secret" \
       --query '[length(keys(VersionIdsToStages || `{}`)), LastChangedDate]' --output text)
     if [[ $versions == 0 ]]; then
-      fail "$secret has no value"
+      # The sign-in client's secret: Google's or another provider's, one of
+      # the two (below).
+      case $name in
+        GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) ;;
+        *) fail "$secret has no value" ;;
+      esac
     else
       ok "$secret set $changed"; set_list+="$secret $changed; "
+      case $name in GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) sign_in=$secret ;; esac
     fi
   done
+  [[ -n $sign_in ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through"
 
   local ns status
   ns=$(jq -r '.eks.namespace' <<< "$out")
@@ -253,10 +275,14 @@ if [[ $dns == zone:* ]]; then
 fi
 
 echo "Checking the way out, from a pod in $check_ns" >&2
+# The identity provider people sign in through: Google's sign-in, or the
+# host --sign-in-host names.
+sign_in_urls="https://accounts.google.com https://oauth2.googleapis.com"
+[[ -z $sign_in_host ]] || sign_in_urls="https://$sign_in_host"
 # The pod's shell expands $u, not this one.
 # shellcheck disable=SC2016
 egress=$(kubectl run "adx-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
-  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com https://accounts.google.com https://oauth2.googleapis.com https://'"$registry"'/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || echo 000; done"]}]}}' 2> /dev/null || true)
+  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com '"$sign_in_urls"' https://'"$registry"'/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || echo 000; done"]}]}}' 2> /dev/null || true)
 blocked=""
 while read -r url code; do
   [[ -z $url ]] && continue
@@ -297,9 +323,9 @@ Two private subnet IDs: $subnets
 Cluster security group ID: $sg
 ADX's domain: $domain
 DNS plan: $dns
-Google Workspace domain(s): ${workspace:-?}
+$([[ -n $sign_in_host ]] && echo "Sign-in host: $sign_in_host" || echo "Google Workspace domain(s): ${workspace:-?}")
 Alert emails: ${alerts:-?}
-First admin's email: ${first_admin:-none (the sign-in job on the day)}
+First admin's email: ${first_admin:-none (the first-admin job on the day)}
 Image source: $image
 Egress check: $([[ -z $blocked ]] && echo pass || echo "blocked: $blocked")
 Preflight: $([[ $failed == 0 ]] && echo "all required checks passed" || echo "FAILED, see above")
