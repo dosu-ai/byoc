@@ -81,7 +81,9 @@ and runs the GCP stacks; the app stack installs nothing in the cluster and
 outputs `chart_values` instead, for the Application
 [the chart's README](../../../k8s/chart/adx/README.md#installing-with-argo-cd)
 shows. The Cloud Shell tutorial applies push mode only: for pull mode, use
-this module as above.
+this module as above. The GKE BYOC guides walk pull mode end to end, with
+its own handoff (HP): [customer-agent.md](../../docs/gke/byoc/customer-agent.md)
+step 9a and [dosu-agent.md](../../docs/gke/byoc/dosu-agent.md) step 9.
 
 ## Binary Authorization
 

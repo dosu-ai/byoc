@@ -62,7 +62,7 @@ are the record of this deployment on your side.
   `adx-manager`'s cover the account.
 - An IAM identity with admin on that account (not the root user).
 - OpenTofu 1.10 or later (or Terraform 1.11), the AWS CLI v2, `jq`,
-  `cosign` 2.x, `dig`, `curl`.
+  `cosign` 3.x, `oras`, `dig`, `curl`.
 - Access to the DNS for ADX's domain (unless you use a hostname of Dosu's,
   below), and admin access to the identity provider people will sign in
   through, for its OAuth client (step 5): a Google Cloud project of your
@@ -191,16 +191,21 @@ The identity and issuer are in H1 and in the release's notes on GitHub. A
 failure means don't deploy: tell Dosu.
 
 Copy the image and its signature into this account's ECR, in ADX's region,
-which ADX's tasks pull from, then verify the copy:
+which ADX's tasks pull from, then verify the copy. Copy it with `oras`, which brings the signature
+along: cosign 3 keeps it as an OCI referrer, which `cosign copy` skips.
 
 ```bash
 REG=ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com
 aws ecr create-repository --repository-name dosu-adx --image-tag-mutability IMMUTABLE \
   --image-scanning-configuration scanOnPush=true
-aws ecr get-login-password | cosign login $REG -u AWS --password-stdin
-cosign copy $IMAGE@sha256:DIGEST $REG/dosu-adx
+aws ecr get-login-password | oras login $REG -u AWS --password-stdin
+oras copy --recursive $IMAGE@sha256:DIGEST $REG/dosu-adx:VERSION
 cosign verify $REG/dosu-adx@sha256:DIGEST --certificate-identity … --certificate-oidc-issuer …
 ```
+
+The repository's tags are immutable: if a copy stops partway, copy again
+to `$REG/dosu-adx@sha256:DIGEST`, which finishes the signature without
+rewriting the tag.
 
 The digest stays the same. Repeat this for each release before Dosu upgrades
 to it.

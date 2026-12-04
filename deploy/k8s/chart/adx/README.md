@@ -220,7 +220,7 @@ On EKS:
   `external_secrets_controller_role_arn`) as push mode does.
 - Images come from a private ECR repository by the nodes' role, with no
   pull secret: Dosu's (its account grants yours pull access) or your own
-  copy (`cosign copy` each release, then set `app.image_registry` and
+  copy (`oras copy --recursive` each release, then set `app.image_registry` and
   `app.image_name` before you take `chart_values`). Either way the node role
   needs `AmazonEC2ContainerRegistryPullOnly` (or `ReadOnly`), private nodes
   need a NAT or the `ecr.api`, `ecr.dkr` and `s3` VPC endpoints, and

@@ -66,7 +66,7 @@ are the record of this deployment on your side.
   a Shared VPC, the right to grant `roles/compute.networkUser` on its
   subnet; with your own Cloud KMS key, the right to grant access to it.
 - OpenTofu 1.8 or later (or Terraform 1.8), `gcloud`, `jq`, `curl`,
-  `cosign` 2.x, `dig`. Cloud Shell has all but OpenTofu and `cosign`; step 6
+  `cosign` 3.x, `oras`, `dig`. Cloud Shell has all but OpenTofu, `cosign` and `oras`; step 6
   installs OpenTofu there.
 - Access to the DNS for ADX's domain (unless you use a hostname of Dosu's,
   below), and to the identity provider people will sign in through, for its
@@ -201,13 +201,14 @@ Neither you nor Dosu can skip that check without changing the policy, which
 only you can.
 
 Copy the image and its signature into an Artifact Registry repository of
-yours, which Cloud Run pulls from, then verify the copy:
+yours, which Cloud Run pulls from, then verify the copy. Copy it with `oras`, which brings the signature
+along: cosign 3 keeps it as an OCI referrer, which `cosign copy` skips.
 
 ```bash
 REG=REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY
 gcloud artifacts repositories create REPOSITORY --repository-format=docker --location=REGION --project=PROJECT_ID
 gcloud auth configure-docker REGION-docker.pkg.dev
-cosign copy $IMAGE@sha256:DIGEST $REG/dosu-ai/dosu-adx
+oras copy --recursive $IMAGE@sha256:DIGEST $REG/dosu-ai/dosu-adx:VERSION
 cosign verify $REG/dosu-ai/dosu-adx@sha256:DIGEST --certificate-identity … --certificate-oidc-issuer …
 ```
 
@@ -494,6 +495,6 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | `400: OAuth callback with invalid state: token is expired` | More than five minutes between opening `/auth/sign-in` and finishing the provider's sign-in. Start again; if ten minutes have passed since the job, run it again first. |
 | "This Google account can't sign in here." | The account isn't in the organization's Workspace (or is `@gmail.com`). |
 | The provider's own page shows an error at the first sign-in | A wrong client ID, secret or redirect URI (step 5) shows there. After you change the secret, ask Dosu to run the sign-in job again. |
-| The login page says sign-in isn't set up yet | No first admin yet: step 10. |
+| The login page says sign-in isn't set up yet | With a first admin named in H2, that page is only the home page's: the named person goes straight to `https://ADX_DOMAIN/auth/sign-in`. Otherwise no first admin yet: step 10. |
 | `ERR_NAME_NOT_RESOLVED` though `dig @1.1.1.1` answers | Your machine cached the name before the record existed. macOS: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`; Chrome: clear `chrome://net-internals/#dns`. |
 | `tofu init` can't find credentials | `gcloud auth application-default login` (Cloud Shell has them already). |

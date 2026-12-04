@@ -13,8 +13,11 @@
 #     ServiceAccounts are annotated, writes adx-bootstrap.json, and prints H5.
 #   gke-preflight.sh secrets --project P --cluster NAME --location L
 #     After H3, once you've filled your secrets: checks that they and the
-#     license key Dosu wrote have a value (never reading one), and prints
-#     the reply to H3.
+#     license key Dosu wrote have a value, that the models ADX calls answer
+#     (with the model API keys, or on Vertex AI), and prints the reply to H3.
+#     A key goes from Secret Manager straight into curl's headers on stdin:
+#     never into a variable, an argument, a file or the output. With
+#     --skip-models, the models aren't tried and no key is read.
 #
 # Run it as the project's owner, with cluster-admin in the current kubectl
 # context. It changes nothing but a throwaway pod in --check-namespace, which
@@ -25,9 +28,12 @@
 #
 # ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
 # api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
-# AI set it empty, and the others' empty secrets are not failures.
-# Needs bash, gcloud and jq, kubectl but for "secrets", and tofu or terraform
-# for "after".
+# AI set it empty, and the others' empty secrets are not failures. With it
+# empty and ADX_LLM_PROVIDER=vertex, "secrets" tries the models on Vertex AI
+# in ADX_VERTEX_LOCATION (its GOOGLE_CLOUD_LOCATION, default global) with one
+# tiny request each, as you: ADX calls them as its own service account.
+# Needs bash, gcloud, jq and curl, kubectl but for "secrets", and tofu or
+# terraform for "after".
 # Exits 1 if a required check fails.
 set -euo pipefail
 
@@ -40,16 +46,17 @@ unused_model_key() {
 # The variable a secret ID holds: adx-openai-api-key is OPENAI_API_KEY.
 secret_env() { local e=${1#adx-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after || $mode == secrets ]] || usage 1
 shift
 
 project="" cluster="" location="" domain="" dns="delegate" alerts="" workspace=""
-image="ghcr.io" dosu_cidrs="" bootstrap_dir="" check_ns="default" first_admin="" sign_in_host=""
+image="ghcr.io" dosu_cidrs="" bootstrap_dir="" check_ns="default" first_admin="" sign_in_host="" skip_models=""
 while (($#)); do
   [[ $1 == -h || $1 == --help ]] && usage
+  if [[ $1 == --skip-models ]]; then skip_models=1; shift; continue; fi
   (($# >= 2)) || { echo "$1 needs a value" >&2; usage 1; }
   case $1 in
     --project) project=$2 ;;
@@ -78,7 +85,7 @@ ok() { printf '  ok    %s\n' "$*" >&2; }
 warn() { printf '  warn  %s\n' "$*" >&2; }
 fail() { printf '  FAIL  %s\n' "$*" >&2; failed=1; }
 
-tools=(gcloud jq)
+tools=(gcloud jq curl)
 [[ $mode == secrets ]] || tools+=(kubectl)
 for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || { echo "$tool is required" >&2; exit 1; }
@@ -141,6 +148,85 @@ has_version() {
   [[ -n $(g secrets versions list "$1" --filter 'state=ENABLED' --limit 1 --format 'value(name)' 2> /dev/null) ]]
 }
 
+# The models ADX calls, as their own APIs name them (apps/backend: the
+# agent's, memory's and the embeddings' defaults).
+CLAUDE_MODELS="claude-sonnet-5-5 claude-opus-5-5 claude-haiku-5-5 claude-haiku-4-5 claude-opus-4-6"
+GPT_MODELS="gpt-5.6-luna gpt-6.1-sol gpt-6.2-sol text-embedding-3-small"
+# Vertex AI serves OpenAI's models from GPT-6 (registry.SUBSTITUTES).
+VERTEX_GPT_MODELS="openai/gpt-6-luna openai/gpt-6.1-sol openai/gpt-6.2-sol"
+
+# Prints "CODE MESSAGE" for one request whose credential header (first line
+# of stdin) curl reads from stdin, so it never sits in a variable or argv.
+# The body read back is the provider's error, never the credential.
+ask() {
+  local body code
+  body=$(mktemp)
+  code=$(curl -s -m 60 -o "$body" -w '%{http_code}' -H @- "$@" || true)
+  printf '%s %s\n' "${code:-000}" "$(jq -r '(.error.message // .error // .message // "") | tostring' "$body" 2> /dev/null | head -c 160 | tr '\n' ' ' | sed 's/ *$//')"
+  rm -f "$body"
+}
+
+# Reports one model's answer: $1 provider, $2 model, $3 "CODE MESSAGE", $4
+# what it's served to. Returns 1 when the credential itself is refused, so
+# the other models aren't tried with it.
+judge() {
+  local code=${3%% *} msg=${3#* }
+  case $code in
+    200) ok "$1 serves $2"; models_ok+="$2 " ;;
+    401) fail "$1 refused the ${4:-key} (401): ${msg:-check it}"; return 1 ;;
+    403) fail "$1 won't serve $2 to this ${4:-key} (403): ${msg:-check its access}" ;;
+    404) fail "$1 doesn't serve $2 to this ${4:-key} (404): ${msg:-enable it, or ask Dosu}" ;;
+    429) ok "$1 knows $2 but is rate limiting (429)"; models_ok+="$2 " ;;
+    000) fail "can't reach $1 for $2"; return 1 ;;
+    *) warn "$1 answered $code for $2: $msg" ;;
+  esac
+}
+
+# The secret's value as a header line, piped from Secret Manager.
+key_header() { printf '%s' "$1"; g secrets versions access latest --secret "$2" 2> /dev/null; printf '\n'; }
+
+models() {
+  local keys=" ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " m
+  models_ok=""
+  if [[ -z ${keys// /} && ${ADX_LLM_PROVIDER:-} != vertex ]]; then
+    warn "no model API keys and ADX_LLM_PROVIDER isn't vertex: the models aren't tried here (ADX's Models page tries them after the install)"
+    return
+  fi
+  if [[ -z ${keys// /} ]]; then
+    gcloud auth print-access-token > /dev/null 2>&1 || { fail "gcloud has no access token to try Vertex AI with: gcloud auth login"; return; }
+    local loc=${ADX_VERTEX_LOCATION:-global} host base
+    host=aiplatform.googleapis.com
+    [[ $loc == global ]] || host="$loc-$host"
+    base="https://$host/v1/projects/$project/locations/$loc"
+    echo "Trying the models on Vertex AI in $loc, as $(gcloud config get-value account 2> /dev/null)" >&2
+    for m in $CLAUDE_MODELS; do
+      judge "Vertex AI" "$m" "$({ printf 'Authorization: Bearer '; gcloud auth print-access-token; } | ask -X POST \
+        -H 'Content-Type: application/json' "$base/publishers/anthropic/models/$m:rawPredict" \
+        --data '{"anthropic_version":"vertex-2023-10-16","max_tokens":16,"messages":[{"role":"user","content":"Reply with the word OK."}]}')" project || break
+    done
+    for m in $VERTEX_GPT_MODELS; do
+      judge "Vertex AI" "$m" "$({ printf 'Authorization: Bearer '; gcloud auth print-access-token; } | ask -X POST \
+        -H 'Content-Type: application/json' "$base/endpoints/openapi/chat/completions" \
+        --data "{\"model\":\"$m\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word OK.\"}]}")" project || break
+    done
+    return
+  fi
+  echo "Trying the models with the API keys (a lookup each, no tokens spent)" >&2
+  if [[ $keys == *" ANTHROPIC_API_KEY "* ]] && has_version adx-anthropic-api-key; then
+    for m in $CLAUDE_MODELS; do
+      judge Anthropic "$m" "$(key_header 'x-api-key: ' adx-anthropic-api-key | ask -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$m")" || break
+    done
+  fi
+  if [[ $keys == *" OPENAI_API_KEY "* ]] && has_version adx-openai-api-key; then
+    for m in $GPT_MODELS; do
+      judge OpenAI "$m" "$(key_header 'Authorization: Bearer ' adx-openai-api-key | ask "https://api.openai.com/v1/models/$m")" || break
+    done
+  fi
+  for m in $keys; do
+    [[ $m == OPENAI_API_KEY || $m == ANTHROPIC_API_KEY ]] || warn "$m's models aren't tried here"
+  done
+}
+
 secrets() {
   echo "Checking ADX's secrets in $project" >&2
   local s when set_list="" labelled client=""
@@ -166,11 +252,13 @@ secrets() {
     fi
   done
   [[ -n $client ]] || fail "adx-google-client-secret and adx-oidc-client-secret have no value: fill the one for your identity provider"
+  if [[ -n $skip_models ]]; then models_ok="not tried (--skip-models)"; else models; fi
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << MSG
 H3 done: our secrets are set
 
 Set (when): ${set_list%; }
+Models answering: ${models_ok:-none tried}
 MSG
 }
 
@@ -261,6 +349,43 @@ elif ((autoscaled > 0)); then
   warn "no 4-vCPU node yet: make sure the autoscaler can add one (seshi-worker requests 3 vCPU and 8 GiB)"
 else
   warn "no node with 4 vCPU or more: seshi-worker (3 vCPU, 8 GiB) will stay Pending. On GKE an e2-standard-4 or t2a-standard-4 may not fit it (DaemonSets take about 0.5 vCPU): use 8 vCPU"
+fi
+
+# Room for ADX: what its pods request at their minimum replicas (the chart's
+# defaults: gateway 2 x 0.1, api 1, worker 2, dashboard 0.5, auth 0.25,
+# seshi-api 2 and seshi-worker 3 vCPU), and a job's 0.5, against what the
+# Ready, schedulable nodes have left after the pods already on them.
+need_cpu=9450 need_mem=21248 # millicores, MiB
+pods=$(kubectl get pods -A --field-selector=status.phase!=Succeeded,status.phase!=Failed -o json 2> /dev/null) || {
+  warn "can't list the pods: the free capacity below counts none already running"
+  pods='{"items":[]}'
+}
+read -r free_cpu free_mem free_nodes tainted < <(jq -rs '
+  def cpu: if . == null then 0 elif endswith("m") then rtrimstr("m") | tonumber else tonumber * 1000 end;
+  def mem: if . == null then 0 else capture("^(?<n>[0-9.e+]+)(?<u>[A-Za-z]*)$") as $q
+    | ($q.n | tonumber) * ({"": 1, Ki: 1024, Mi: 1048576, Gi: 1073741824, Ti: 1099511627776, k: 1e3, M: 1e6, G: 1e9, T: 1e12}[$q.u] // 1) / 1048576 end;
+  (.[0].items | map(select(.spec.unschedulable != true
+      and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+      and all(.spec.taints[]?; .effect != "NoSchedule" and .effect != "NoExecute")))) as $nodes
+  | ($nodes | map(.metadata.name)) as $names
+  | (.[1].items | map(select(.metadata.namespace != "adx" and (.spec.nodeName as $n | $names | index($n))))
+      | map(.spec.containers[].resources.requests // {})) as $used
+  | [(($nodes | map(.status.allocatable.cpu | cpu) | add // 0) - ($used | map(.cpu | cpu) | add // 0) | floor),
+     (($nodes | map(.status.allocatable.memory | mem) | add // 0) - ($used | map(.memory | mem) | add // 0) | floor),
+     ($nodes | length),
+     (.[0].items | map(select(any(.spec.taints[]?; .effect == "NoSchedule" or .effect == "NoExecute"))) | length)] | @tsv' <(printf '%s' "$nodes") <(printf '%s' "$pods")) || true
+free_cpu=${free_cpu:-0} free_mem=${free_mem:-0} free_nodes=${free_nodes:-0} tainted=${tainted:-0}
+free="$(awk -v c="$free_cpu" -v m="$free_mem" 'BEGIN { printf "%.1f vCPU and %.1f GiB", c / 1000, m / 1024 }') free on $free_nodes node(s)"
+if ((free_cpu >= need_cpu && free_mem >= need_mem)); then
+  ok "room for ADX: $free (it requests about 9.5 vCPU and 21 GiB)"
+elif [[ $autopilot == true ]]; then
+  ok "$free: Autopilot adds nodes as ADX's pods ask (about 9.5 vCPU and 21 GiB)"
+elif ((autoscaled > 0)); then
+  warn "$free, and ADX requests about 9.5 vCPU and 21 GiB: the first install waits on the autoscaler, and Argo CD shows it Progressing or Degraded meanwhile. To skip the wait, raise the pool's minimum: gcloud container clusters update $cluster --location $location --node-pool POOL --enable-autoscaling --min-nodes N"
+elif ((tainted > 0)); then
+  warn "$free, not counting $tainted tainted node(s) (GKE taints Arm nodes kubernetes.io/arch): ADX requests about 9.5 vCPU and 21 GiB, so give its pods tolerations (the chart's tolerations) for those nodes, or add untainted ones"
+else
+  fail "$free, and ADX requests about 9.5 vCPU and 21 GiB: its pods would stay Pending. Add nodes, or turn on the pool's autoscaler"
 fi
 
 if kubectl get crd secretstores.external-secrets.io > /dev/null 2>&1; then
@@ -389,6 +514,7 @@ Cluster location: $location
 Mode: $([[ $autopilot == true ]] && echo Autopilot || echo Standard)
 Kubernetes version: $version
 Node architectures: ${archs:-?}
+Free capacity now: $free (ADX requests about 9.5 vCPU and 21 GiB)
 Node service account(s): $node_sas
 Gateway API: $channel
 External Secrets Operator version: ${eso:-?}
