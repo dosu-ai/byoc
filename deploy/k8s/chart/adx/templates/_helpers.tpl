@@ -307,7 +307,6 @@ http://adx-auth.{{ .Release.Namespace }}.svc:9999
   "SUPABASE_URL" $url
   "DOSU_API_URL" $url
   "ARCHIL_LOCAL_DIR" "/data/archil"
-  "LOCAL_PATCH_STORE_DIR" "/data/patches"
   "PI_RUNNER_NODE" "node"
   "PI_RUNNER_ENTRYPOINT" "agent_runtime/pi_runner/dist/runner.js"
   "ADX_SESHI_CONFIG_DIR" "/data/seshi"
