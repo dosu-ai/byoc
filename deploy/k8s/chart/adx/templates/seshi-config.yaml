@@ -40,10 +40,10 @@ data:
     [auth.org_key]
     enabled = false
 
-    # seshi 0.49 stores sessions from 500 characters; ADX keeps its 2000, so
-    # short greetings and quick asks don't reach Sessions or the memory pipeline.
+    # seshi's own default is 500 characters; ADX stores sessions from 250, so
+    # short sessions reach Sessions and the memory pipeline too.
     [filter]
-    min_chars = 2000
+    min_chars = 250
 
     [search]
     enabled = true
