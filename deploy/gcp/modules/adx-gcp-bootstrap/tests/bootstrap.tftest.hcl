@@ -198,6 +198,122 @@ run "revoke_dosu_access" {
   }
 }
 
+run "clock" {
+  command = apply
+
+  module {
+    source = "./tests/clock"
+  }
+}
+
+run "support_window_closed_by_default" {
+  command = apply
+
+  assert {
+    condition     = length(google_project_iam_member.manager_support_logs) == 0 && length(google_logging_log_view.support) == 0 && output.support_window == null
+    error_message = "With no support_window_expires, adx-manager must get no log access, and no view is made."
+  }
+}
+
+run "support_window_open" {
+  command = apply
+
+  variables {
+    support_window_expires = run.clock.in_72h
+  }
+
+  assert {
+    condition     = google_project_iam_member.manager_support_logs[0].role == "roles/logging.viewAccessor" && google_project_iam_member.manager_support_logs[0].member == google_service_account.manager.member
+    error_message = "An open support window must let adx-manager read a log view, not the project's logs."
+  }
+  assert {
+    condition     = google_project_iam_member.manager_support_logs[0].condition[0].expression == "resource.name == \"projects/adx-test/locations/global/buckets/_Default/views/adx-support\" && request.time < timestamp(\"${var.support_window_expires}\")"
+    error_message = "The support window's grant must name ADX's log view and expire at support_window_expires."
+  }
+  assert {
+    condition     = google_logging_log_view.support[0].bucket == "projects/adx-test/locations/global/buckets/_Default" && google_logging_log_view.support[0].filter == "resource.type=\"cloud_run_revision\" OR resource.type=\"cloud_run_job\" OR resource.type=\"cloud_run_worker_pool\""
+    error_message = "On Cloud Run the view must hold ADX's services', jobs' and worker pools' entries only."
+  }
+  assert {
+    condition     = output.support_window.expires == var.support_window_expires && output.support_window.view == "projects/adx-test/locations/global/buckets/_Default/views/adx-support"
+    error_message = "The output must say until when the window is open, and through which view."
+  }
+  assert {
+    condition     = length(local.withheld_in_role) == 0
+    error_message = "The support window must not add log access to adxManager itself."
+  }
+}
+
+run "support_window_open_on_gke" {
+  command = apply
+
+  variables {
+    runtime = "gke"
+    gke = {
+      cluster_name     = "prod"
+      cluster_location = "us-central1"
+    }
+    support_window_expires      = run.clock.in_24h
+    support_window_log_location = "europe-west1"
+  }
+
+  assert {
+    condition     = google_logging_log_view.support[0].bucket == "projects/adx-test/locations/europe-west1/buckets/_Default"
+    error_message = "The view must go in the _Default bucket where support_window_log_location says it is."
+  }
+  assert {
+    condition     = google_logging_log_view.support[0].filter == "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"prod\" AND resource.labels.namespace_name=\"adx\""
+    error_message = "On GKE the view must hold the adx namespace's containers' entries only."
+  }
+}
+
+run "support_window_past_is_closed" {
+  command = apply
+
+  variables {
+    support_window_expires = "2020-01-01T00:00:00Z"
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.manager_support_logs) == 0 && output.support_window == null
+    error_message = "A support window whose time has passed must grant nothing."
+  }
+}
+
+run "support_window_needs_dosu_access" {
+  command = apply
+
+  variables {
+    dosu_access            = false
+    support_window_expires = run.clock.in_24h
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.manager_support_logs) == 0
+    error_message = "With dosu_access = false, the support window must grant nothing."
+  }
+}
+
+run "support_window_at_most_a_week" {
+  command = plan
+
+  variables {
+    support_window_expires = run.clock.in_200h
+  }
+
+  expect_failures = [google_project_iam_member.manager_support_logs]
+}
+
+run "support_window_rejects_a_bad_time" {
+  command = plan
+
+  variables {
+    support_window_expires = "next friday"
+  }
+
+  expect_failures = [var.support_window_expires]
+}
+
 run "runtime_accounts_are_scoped" {
   command = apply
 

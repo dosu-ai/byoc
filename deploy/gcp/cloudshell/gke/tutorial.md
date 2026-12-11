@@ -1,11 +1,11 @@
-# Your side of ADX on GKE
+# Your side of Dosu on GKE
 
 <walkthrough-tutorial-duration duration="15"></walkthrough-tutorial-duration>
 
-This applies your side of ADX, Dosu's agent experience platform, to your GKE
-cluster: `adx-manager` (the service account Dosu deploys ADX as), the
-workloads' accounts, ADX's namespace, `adx-manager`'s Role in it and the
-admission policies. It runs as you, from this checkout of
+This applies your side of your Dosu installation to your GKE cluster:
+`adx-manager` (the service account the Dosu team deploys the installation as),
+the workloads' accounts, the installation's namespace, `adx-manager`'s Role in
+it and the admission policies. It runs as you, from this checkout of
 `github.com/dosu-ai/byoc` at the release Dosu named in its kickoff (H1). It
 creates no keys, and no secret passes through it.
 
@@ -55,8 +55,8 @@ gcloud container clusters update CLUSTER --location LOCATION --enable-dns-access
 gcloud container clusters get-credentials CLUSTER --location LOCATION --dns-endpoint
 ```
 
-The preflight checks everything ADX needs and writes your environment
-report (H2), if you haven't sent it already:
+The preflight checks everything the installation needs and writes your
+environment report (H2), if you haven't sent it already:
 
 ```sh
 ../../scripts/gke-preflight.sh before --project <walkthrough-project-id/> \
@@ -78,8 +78,8 @@ cloudshell edit terraform.tfvars
 
 - `project_id`, `region`, `cluster_name`, `cluster_location`: your cluster.
 - `dosu_service_account`: from H1.
-- `node_service_account`: uncomment it with H2's node service account, so
-  the nodes can pull ADX's image.
+- `node_service_account`: uncomment it with H2's node service account, so the
+  nodes can pull Dosu's image.
 - `shared_vpc_subnets`: if H2 warned that the cluster is on a Shared VPC,
   its subnets, so Dosu can use them.
 - **Binary Authorization.** Leave `binauthz_policy = false` unless H1 names

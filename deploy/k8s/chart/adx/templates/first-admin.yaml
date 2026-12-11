@@ -37,6 +37,9 @@ spec:
                 {{- include "adx.databaseEnv" . | nindent 16 }}
                 {{- include "adx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "secret" $secret) | nindent 16 }}
                 {{- include "adx.secretEnv" (dict "name" "ADX_LICENSE_KEY" "secret" $secret) | nindent 16 }}
+                {{- with .Values.telemetryUrl }}
+                - { name: ADX_TELEMETRY_URL, value: {{ . | quote }} }
+                {{- end }}
               resources:
                 {{- toYaml .Values.jobs.resources | nindent 16 }}
               volumeMounts:

@@ -57,6 +57,14 @@ variable "dosu_access" {
   type    = bool
   default = true
 }
+variable "support_window_log_location" {
+  type    = string
+  default = "global"
+}
+variable "support_window_expires" {
+  type    = string
+  default = null
+}
 variable "namespace" {
   type    = string
   default = "adx"
@@ -119,6 +127,9 @@ module "adx" {
   region               = var.region
   dosu_service_account = var.dosu_service_account
   dosu_access          = var.dosu_access
+
+  support_window_expires      = var.support_window_expires
+  support_window_log_location = var.support_window_log_location
 
   cluster_name         = var.cluster_name
   cluster_location     = var.cluster_location

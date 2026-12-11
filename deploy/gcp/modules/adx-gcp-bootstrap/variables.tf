@@ -188,3 +188,25 @@ variable "vertex_ai_access" {
   type        = bool
   default     = false
 }
+
+variable "support_window_expires" {
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read ADX's workloads' logs, through a log view on the _Default bucket that holds only theirs (roles/logging.viewAccessor on it), until then, and nothing else changes. Null keeps it closed. It closes by itself at that time; set it back to null and apply to close it early."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.support_window_expires == null || can(timecmp(var.support_window_expires, "2000-01-01T00:00:00Z"))
+    error_message = "support_window_expires must be an RFC 3339 timestamp, such as \"2026-12-12T17:00:00Z\"."
+  }
+}
+
+variable "support_window_log_location" {
+  description = "Where the project's _Default log bucket is: \"global\" unless your organization or folder sets a default storage location for Cloud Logging, which creates it in that region (gcloud logging buckets list --project PROJECT shows it). The support window's log view goes in that bucket."
+  type        = string
+  default     = "global"
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]+$", var.support_window_log_location))
+    error_message = "support_window_log_location must be a location such as global, us or europe-west1."
+  }
+}

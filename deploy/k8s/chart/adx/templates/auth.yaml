@@ -66,8 +66,13 @@ spec:
       {{- end }}
     spec:
       {{- include "adx.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 30
       containers:
         - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           env:
             {{- include "adx.databaseEnv" . | nindent 12 }}
             {{- range $k := keys $env | sortAlpha }}

@@ -41,7 +41,7 @@ mode=${1:-}
 shift
 
 project="" region="" domain="" dns="delegate" alerts="" workspace="" first_admin=""
-image="ghcr.io" shared_vpc="" kms="none" dosu_customer_id="" bootstrap_dir=""
+image="dosu" shared_vpc="" kms="none" dosu_customer_id="" bootstrap_dir=""
 while (($#)); do
   [[ $1 == -h || $1 == --help ]] || (($# >= 2)) || { echo "$1 needs a value" >&2; usage 1; }
   case $1 in
@@ -52,7 +52,7 @@ while (($#)); do
     --alert-emails) alerts=$2 ;;
     --workspace-domains) workspace=$2 ;;
     --first-admin-email) first_admin=$2 ;;
-    --image-source) image=$2 ;;          # projects/P/locations/L/repositories/R, a mirror
+    --image-source) image=$2 ;;          # dosu | projects/P/locations/L/repositories/R, a mirror
     --shared-vpc-subnet) shared_vpc=$2 ;; # HOST_PROJECT/REGION/SUBNET
     --kms) kms=$2 ;;                      # none | create | projects/…/cryptoKeys/K
     --dosu-customer-id) dosu_customer_id=$2 ;;
@@ -326,8 +326,36 @@ case $kms in
   *) fail "--kms must be none, create or projects/…/cryptoKeys/KEY" ;;
 esac
 
+# With image source dosu, Cloud Run pulls from Dosu's registry, in another
+# organization: a VPC Service Controls perimeter around this project blocks
+# that unless it has an ingress or egress rule for it.
+check_vpc_sc() {
+  local org policies policy
+  org=$(gcloud projects get-ancestors "$project" --format=json 2> /dev/null \
+    | jq -r '.[] | select(.type == "organization") | .id') || org=""
+  if [[ -z $org ]]; then
+    ok "no organization above $project, so no VPC Service Controls perimeter"
+    return
+  fi
+  if ! policies=$(gcloud access-context-manager policies list --organization "$org" --format='value(name)' 2> /dev/null); then
+    warn "can't read VPC Service Controls in organization $org: if a perimeter holds $project, Cloud Run can't pull from Dosu's registry; keep your own copy (--image-source)"
+    return
+  fi
+  for policy in $policies; do
+    if gcloud access-context-manager perimeters list --policy "$policy" --format=json 2> /dev/null \
+      | jq -e --arg p "projects/$number" '[.[] | (.status.resources // []) + (.spec.resources // [])] | flatten | index($p) != null' > /dev/null; then
+      warn "$project is in a VPC Service Controls perimeter (policy $policy): Cloud Run can't pull from Dosu's registry unless the perimeter lets it; otherwise keep your own copy (--image-source)"
+      return
+    fi
+  done
+  ok "$project is in no VPC Service Controls perimeter"
+}
+
 case $image in
-  ghcr.io) ok "images from ghcr.io, through a remote repository Dosu makes" ;;
+  dosu)
+    ok "images straight from Dosu's registry: Dosu grants service-$number@serverless-robot-prod.iam.gserviceaccount.com and adx-manager read access after the bootstrap"
+    check_vpc_sc
+    ;;
   projects/*/locations/*/repositories/*)
     if gcloud artifacts repositories describe "$(basename "$image")" --project "$(cut -d/ -f2 <<< "$image")" \
       --location "$(cut -d/ -f4 <<< "$image")" > /dev/null 2>&1; then
@@ -336,7 +364,7 @@ case $image in
       fail "can't read the repository $image"
     fi
     ;;
-  *) fail "--image-source must be ghcr.io or projects/P/locations/L/repositories/R" ;;
+  *) fail "--image-source must be dosu or projects/P/locations/L/repositories/R" ;;
 esac
 
 case $dns in
@@ -396,6 +424,7 @@ Google Workspace domain(s): ${workspace:-?}
 Alert emails: ${alerts:-?}
 First admin's email: ${first_admin:-none (the first-admin job on the day)}
 Image source: $image
+Cloud Run service agent: service-$number@serverless-robot-prod.iam.gserviceaccount.com
 Preflight: $([[ $failed == 0 ]] && echo "all required checks passed" || echo "FAILED, see above")
 EOF
 exit "$failed"

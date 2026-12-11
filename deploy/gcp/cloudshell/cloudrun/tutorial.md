@@ -1,12 +1,13 @@
-# ADX on Cloud Run: your bootstrap
+# Dosu on Cloud Run: your bootstrap
 
 <walkthrough-tutorial-duration duration="20"></walkthrough-tutorial-duration>
 
-This applies `adx-gcp-bootstrap`, your side of ADX on Cloud Run, in a
-project dedicated to ADX, with **your own credentials**. It creates the
-service account Dosu deploys through (`adx-manager`), the accounts ADX's
-workloads run as, the image signature policy, and the bucket for Dosu's
-state. Nothing here runs as Dosu, and nothing here is secret.
+This applies `adx-gcp-bootstrap`, your side of your Dosu installation on Cloud
+Run, in a project dedicated to it, with **your own credentials**. It creates
+the service account the Dosu team deploys through (`adx-manager`), the
+accounts the installation's workloads run as, the image signature policy, and
+the bucket for Dosu's state. Nothing here runs as Dosu, and nothing here is
+secret.
 
 You need Dosu's kickoff message (H1) at hand, and Owner on the project, plus
 `roles/orgpolicy.policyAdmin` on it.
@@ -33,8 +34,8 @@ gcloud auth login --no-launch-browser
 gcloud auth application-default login --no-launch-browser
 ```
 
-Then set the project (the one dedicated to ADX) and region for the rest of
-this tutorial:
+Then set the project (the one dedicated to the installation) and region for
+the rest of this tutorial:
 
 <walkthrough-project-setup></walkthrough-project-setup>
 
@@ -44,7 +45,7 @@ gcloud config set project $P
 export GOOGLE_CLOUD_QUOTA_PROJECT=$P   # the Org Policy API needs one
 ```
 
-Change `R` if ADX runs in another region.
+Change `R` if the installation runs in another region.
 
 ## Install OpenTofu
 
@@ -123,7 +124,7 @@ Check what the bootstrap made, and write H5 with its outputs:
 cat h5.txt
 ```
 
-Add one line for the image signature you checked (your guide's step 4),
+If you checked the image's signature (your guide's step 4), add
 `Image signature: verified for sha256:…`. Then send `h5.txt` and
 `adx-bootstrap.json` to Dosu. Download them first if this environment is
 temporary:
@@ -141,6 +142,6 @@ Dosu takes it from here. Your guide says what comes next: delegating the
 domain if Dosu sends name servers (H6), then filling your secrets when Dosu
 says the platform is up (H3).
 
-To revoke Dosu's access later, set `dosu_access = false` in
-`terraform.tfvars` and apply again from this folder, with the same
-`tofu init` line. ADX keeps running.
+To revoke Dosu's access later, set `dosu_access = false` in `terraform.tfvars`
+and apply again from this folder, with the same `tofu init` line. The
+installation keeps running.

@@ -1,12 +1,12 @@
 # adx-aws-bootstrap as CloudFormation
 
-Your side of ADX in AWS, as a CloudFormation stack, for accounts where AWS
-changes go through CloudFormation. Each template is
+Your side of your Dosu installation in AWS, as a CloudFormation stack, for
+accounts where AWS changes go through CloudFormation. Each template is
 [adx-aws-bootstrap](../modules/adx-aws-bootstrap) for one runtime:
 
-- [adx-ecs-bootstrap.yaml](adx-ecs-bootstrap.yaml), `runtime = "ecs"`, in
-  an account dedicated to ADX: `adx-manager`, with the same policies and
-  denies; each workload's task and execution roles; the job runner's role;
+- [adx-ecs-bootstrap.yaml](adx-ecs-bootstrap.yaml), `runtime = "ecs"`, in an
+  account dedicated to the installation: `adx-manager`, with the same policies
+  and denies; each workload's task and execution roles; the job runner's role;
   the empty secrets; Dosu's state bucket.
 - [adx-eks-bootstrap.yaml](adx-eks-bootstrap.yaml), `runtime = "eks"`, for
   your EKS cluster: `adx-manager`, with the same policies and denies; its
@@ -17,10 +17,10 @@ changes go through CloudFormation. Each template is
 generates them again on every change and fails if either differs, so they
 grant exactly what the module does. Don't edit them by hand.
 
-To revoke Dosu's access, deploy again with `DosuAccess=false`; ADX keeps
-running. `PermissionsBoundaryArn` adds a boundary to every role. The
-secrets and the state bucket stay when the stack is deleted, as the module
-keeps them.
+To revoke Dosu's access, deploy again with `DosuAccess=false`; the
+installation keeps running. `PermissionsBoundaryArn` adds a boundary to every
+role. The secrets and the state bucket stay when the stack is deleted, as the
+module keeps them.
 
 ## On ECS
 

@@ -84,3 +84,8 @@ output "manager_writable_secrets" {
   description = "The secrets adx-manager may add versions to, and read none: the license key, which Dosu writes itself."
   value       = [local.license_secret]
 }
+
+output "support_window" {
+  description = "Until when adx-manager may read ADX's workloads' logs, and the log view it reads them through, or null when the window is closed."
+  value       = local.support_window_open ? { expires = var.support_window_expires, view = local.support_view } : null
+}

@@ -27,8 +27,16 @@ spec:
       {{- end }}
     spec:
       {{- include "adx.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 30
       containers:
         - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          lifecycle:
+            # Let the external load balancer / NEG deregister this pod before
+            # Caddy stops serving requests on SIGTERM. Uses native sleep (K8s
+            # 1.30+) so adx-k8s-bootstrap's no-exec-lifecycle policy passes.
+            preStop:
+              sleep:
+                seconds: 15
           env:
             - name: ADX_TRUSTED_PROXIES
               value: {{ .Values.gateway.trustedProxies | quote }}

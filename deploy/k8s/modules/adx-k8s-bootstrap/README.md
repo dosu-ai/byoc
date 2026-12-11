@@ -1,10 +1,11 @@
 # adx-k8s-bootstrap
 
-You apply this module once, with cluster-admin, to the Kubernetes cluster ADX
-will run in. It creates ADX's namespace and ServiceAccounts, binds Dosu's
-deploy identity (`adx-manager`) to a Role limited to that namespace, and adds
-the admission policies that hold every ADX workload to its own identity,
-command, image and secrets. Dosu then installs and upgrades the Helm chart
+You apply this module once, with cluster-admin, to the Kubernetes cluster your
+Dosu installation will run in. It creates the installation's namespace and
+ServiceAccounts, binds the deploy identity of Dosu (the team), `adx-manager`,
+to a Role limited to that namespace, and adds the admission policies that hold
+every workload of the installation to its own identity, command, image and
+secrets. Dosu then installs and upgrades the Helm chart
 (`deploy/k8s/chart/adx`) as `adx-manager` and can change none of this. It
 works on any conformant cluster, Kubernetes 1.30 or later. The cloud's own
 bootstrap (`runtime = "eks"` in `adx-aws-bootstrap`, or `runtime = "gke"` in
@@ -46,7 +47,7 @@ controller's chart makes the class.
 ## What Dosu gets
 
 `adx-manager` (the group `adx:manager` on EKS, its email as `manager_user` on
-GKE) may, in ADX's namespace only:
+GKE) may, in the installation's namespace only:
 
 - manage Deployments, StatefulSets, Jobs, CronJobs, Services, ConfigMaps,
   PersistentVolumeClaims, Ingresses, NetworkPolicies, PodDisruptionBudgets
@@ -64,8 +65,8 @@ It may never:
   bind, escalate or impersonate;
 - exec into, attach to, port-forward to or proxy to a pod, add ephemeral
   containers, or read pod logs;
-- delete a pod (deleting the seshi-worker pod on a node that stopped
-  answering is the one way to get two writers on its index);
+- delete a pod (deleting the session store's `seshi-worker` pod on a node that
+  stopped answering is the one way to get two writers on its index);
 - touch anything cluster-scoped: namespaces, nodes, volumes, CRDs, webhooks,
   admission policies.
 
@@ -75,31 +76,32 @@ Kubernetes RBAC can only grant, so the deny side is Pod Security
 `restricted` on the namespace plus ValidatingAdmissionPolicies. They check
 every pod and pod template in the namespace, whoever creates it:
 
-- Each pod is one of ADX's workloads (its `app.kubernetes.io/component`
-  label), runs as that workload's ServiceAccount, and runs that workload's
-  entrypoint (`/opt/adx/image/run/<component>`) with no arguments, in a
-  single container.
+- Each pod is one of the installation's workloads (its
+  `app.kubernetes.io/component` label), runs as that workload's
+  ServiceAccount, and runs that workload's entrypoint
+  (`/opt/adx/image/run/<component>`) with no arguments, in a single container.
 - Images come from `image_repository`, pinned by digest.
 - A pod reads only the Secret keys its workload may (the table in
   `main.tf`), never `envFrom`, and none of the variables that load code
   (`PYTHONPATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like).
-- Volumes are `emptyDir`, ADX's ConfigMaps, the `adx-data` claim, the
-  `adx-secrets` keys a workload may mount as files (seshi's sealing key), a
-  ServiceAccount token for the two jobs that write secrets, and the token EKS
-  Pod Identity (or IRSA) adds to a pod with an IAM role, which only its
-  audience accepts (`cloud_token_audiences`).
+- Volumes are `emptyDir`, the installation's ConfigMaps, the `adx-data` claim,
+  the `adx-secrets` keys a workload may mount as files (the session store's
+  sealing key), a ServiceAccount token for the two jobs that write secrets,
+  and the token EKS Pod Identity (or IRSA) adds to a pod with an IAM role,
+  which only its audience accepts (`cloud_token_audiences`).
 - No ServiceAccount token Secrets, and in `external-secrets` mode,
-  ExternalSecrets read only through the `adx` SecretStore and write only
-  ADX's two Secrets.
+  ExternalSecrets read only through the `adx` SecretStore and write only the
+  installation's two Secrets.
 
 `admission_mode` starts at `warn`: a pod that breaks a rule is admitted, with
-a warning and an audit log entry. After an upgrade with no warnings, set it
-to `deny`. A service mesh that injects sidecars (Istio, Linkerd) breaks the
-one-container rule, so its injection must be off in ADX's namespace.
+a warning and an audit log entry. After an upgrade with no warnings, set it to
+`deny`. A service mesh that injects sidecars (Istio, Linkerd) breaks the
+one-container rule, so its injection must be off in the installation's
+namespace.
 
 They keep an operator from running ad-hoc code as an identity that can read
 data, and keep a compromised deploy path from running a foreign image. They
-don't protect against a malicious ADX release: the contract, and your
+don't protect against a malicious Dosu release: the contract, and your
 Kubernetes audit log, which records `adx-manager`'s every call, do.
 
 ## Secrets
@@ -107,17 +109,18 @@ Kubernetes audit log, which records `adx-manager`'s every call, do.
 The chart reads two Secrets in the namespace. Their keys are the variable
 names in the cloud bootstraps' secret lists:
 
-- `adx-secrets`: everything except seshi's tokens.
+- `adx-secrets`: everything except the session store's tokens.
 - `adx-seshi-tokens`: `ADX_SESHI_ADMIN_TOKEN`, `ADX_SESHI_SERVICE_TOKEN` and
   `ADX_SESHI_SQL_TOKEN`.
 
 With `secrets_provider = "kubernetes"` (the default), the init job generates
-what is generated and the seshi-tokens job mints the tokens, creating each
-Secret if it isn't there. The module never creates them, so no value enters
-your Terraform state. Put the keys you provide (`ADX_LICENSE_KEY`,
-`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_SECRET` or, when people
-sign in through another OpenID Connect provider, `OIDC_CLIENT_SECRET`, and
-`POSTGRES_PASSWORD` for a database of your own) in `adx-secrets` yourself:
+what is generated and the `seshi-tokens` job mints the session store's tokens,
+creating each Secret if it isn't there. The module never creates them, so no
+value enters your Terraform state. Put the keys you provide
+(`ADX_LICENSE_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GOOGLE_CLIENT_SECRET` or, when people sign in through another OpenID Connect
+provider, `OIDC_CLIENT_SECRET`, and `POSTGRES_PASSWORD` for a database of your
+own) in `adx-secrets` yourself:
 
 ```bash
 kubectl -n adx create secret generic adx-secrets \

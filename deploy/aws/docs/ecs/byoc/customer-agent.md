@@ -1,12 +1,13 @@
-# Deploying ADX on ECS: the customer's agent
+# Deploying Dosu on ECS: the customer's agent
 
 You are a coding agent working for a Dosu customer, in the customer's own AWS
-account, with their credentials. Together with Dosu, who works from its own
-side at the same time, you are standing up ADX, Dosu's agent experience
-platform, on ECS with Fargate in an AWS account dedicated to it. Your side is
-small and stays in your hands: you create the role Dosu deploys through, the
-workloads' roles and the secrets. Dosu then deploys everything else through
-that role, and can't read your data or your secrets.
+account, with their credentials. Together with the Dosu team, who work from
+their own side at the same time, you are standing up the customer's Dosu
+installation on ECS with Fargate in an AWS account dedicated to it. Below,
+"Dosu" alone means the Dosu team, and "the installation" means what you
+deploy. Your side is small and stays in your hands: you create the role Dosu
+deploys through, the workloads' roles and the secrets. Dosu then deploys
+everything else through that role, and can't read your data or your secrets.
 
 This file is all you need: it doesn't assume you can see anything Dosu
 uses.
@@ -56,21 +57,21 @@ are the record of this deployment on your side.
 
 ## What your operator needs
 
-- **An AWS account dedicated to ADX**, ideally a new member account in your
-  AWS Organization, with nothing else in it. Where AWS can't scope a
-  permission to ADX's resources by name (most of EC2, ECS and RDS),
-  `adx-manager`'s cover the account.
+- **An AWS account dedicated to the installation**, ideally a new member
+  account in your AWS Organization, with nothing else in it. Where AWS can't
+  scope a permission to the installation's resources by name (most of EC2, ECS
+  and RDS), `adx-manager`'s cover the account.
 - An IAM identity with admin on that account (not the root user).
 - OpenTofu 1.10 or later (or Terraform 1.11), the AWS CLI v2, `jq`,
   `cosign` 3.x, `oras`, `dig`, `curl`.
-- Access to the DNS for ADX's domain (unless you use a hostname of Dosu's,
-  below), and admin access to the identity provider people will sign in
-  through, for its OAuth client (step 5): a Google Cloud project of your
-  Google Workspace, or Okta, Microsoft Entra or another OpenID Connect
+- Access to the DNS for the installation's domain (unless you use a hostname
+  of Dosu's, below), and admin access to the identity provider people will
+  sign in through, for its OAuth client (step 5): a Google Cloud project of
+  your Google Workspace, or Okta, Microsoft Entra or another OpenID Connect
   provider.
-- The person who will be ADX's first admin, with an account at that
-  provider (with Google, in the Workspace that will use ADX). If you know
-  their email now, give it to the preflight (step 2) and they can sign in
+- The person who will be the installation's first admin, with an account at
+  that provider (with Google, in the Workspace that will use Dosu). If you
+  know their email now, give it to the preflight (step 2) and they can sign in
   any time in the week after H7. If not, they need to be available during
   step 10.
 
@@ -84,19 +85,20 @@ H1, from Dosu: the release tag, where to get the preflight script, the image
 digest and how to verify its signature, Dosu's control-plane role ARN, and
 your external ID. If any is missing, ask for it before you go on.
 
-The image is private, in Dosu's ECR repository, `961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx`. ADX's
-tasks pull only from this account's ECR in ADX's region, so you copy each
-release, with its signature, into a repository here (step 4). Dosu lets
-your AWS account read its repository, by account ID, for as long as your
-license runs: nothing to log in to and no token to keep. If a copy is
-denied, check that the account Dosu named in H1 is this one.
+The image is private, in Dosu's ECR repository,
+`961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx`. The installation's
+tasks pull only from this account's ECR in the installation's region, so you
+copy each release, with its signature, into a repository here (step 4). Dosu
+lets your AWS account read its repository, by account ID, for as long as your
+license runs: nothing to log in to and no token to keep. If a copy is denied,
+check that the account Dosu named in H1 is this one.
 
 ## 2. Run the preflight
 
 One script checks everything the account needs, then prints H2, the
 environment report, ready to send. Get it at H1's tag (H1 says where), read
-it, and run it as the account's admin, in the region ADX will run in. It
-only reads; it changes nothing:
+it, and run it as the account's admin, in the region the installation will run
+in. It only reads; it changes nothing:
 
 ```bash
 chmod +x ecs-preflight.sh
@@ -110,30 +112,30 @@ chmod +x ecs-preflight.sh
 ```
 
 - `--dns`: `zone:ZONE_ID` if a Route 53 hosted zone in this account already
-  holds ADX's domain or its parent (Dosu then writes ADX's records there), or
-  `delegate` if Dosu should create a zone for ADX's domain and you'll
-  delegate to it from the parent domain's DNS (step 9), or `dosu` to use the
-  hostname of Dosu's that H1 offers (`SLUG.cloud.dosu.dev`, such as `acme.cloud.dosu.dev`) as
-  `--domain`: Dosu creates its zone in your account and delegates to it from
-  Dosu's own DNS, so you touch no DNS at all. Pick `dosu` if you don't want
-  to change your DNS now; moving ADX to a domain of yours later means a new
-  redirect URI at your identity provider and a certificate, which Dosu does
-  in an upgrade.
-- `--first-admin-email`: optional. The person who will be ADX's first admin,
-  if you know who it is now. The first sign-in then opens to that email
-  alone, for seven days from the end of Dosu's app apply (H7 gives the
-  closing date), so no one needs to run a job.
-  Leave it out to choose on the day (step 10). With Google, it must be in
-  one of the `--workspace-domains`.
-- `--ingress internal` if ADX should be reachable only from your network
-  (VPN, Direct Connect, Tailscale), on a load balancer with private
+  holds the installation's domain or its parent (Dosu then writes the
+  installation's records there), or `delegate` if Dosu should create a zone
+  for the installation's domain and you'll delegate to it from the parent
+  domain's DNS (step 9), or `dosu` to use the hostname of Dosu's that H1
+  offers (`SLUG.cloud.dosu.dev`, such as `acme.cloud.dosu.dev`) as `--domain`:
+  Dosu creates its zone in your account and delegates to it from Dosu's own
+  DNS, so you touch no DNS at all. Pick `dosu` if you don't want to change
+  your DNS now; moving the installation to a domain of yours later means a new
+  redirect URI at your identity provider and a certificate, which Dosu does in
+  an upgrade.
+- `--first-admin-email`: optional. The person who will be the installation's
+  first admin, if you know who it is now. The first sign-in then opens to that
+  email alone, for seven days from the end of Dosu's app apply (H7 gives the
+  closing date), so no one needs to run a job. Leave it out to choose on the
+  day (step 10). With Google, it must be in one of the `--workspace-domains`.
+- `--ingress internal` if the installation should be reachable only from your
+  network (VPN, Direct Connect, Tailscale), on a load balancer with private
   addresses. The default, `external`, is internet-facing.
-- `--vpc VPC_ID` if ADX must run in a VPC of yours (a landing zone, shared
-  from your network account) instead of one ADX makes. The script finds two
-  private subnets in different zones; name them with `--private-subnets
-  subnet-…,subnet-…` if it picks the wrong ones.
-- `--image-source REGISTRY/dosu-adx`: your copy in this account's ECR
-  (step 4), which ADX's tasks pull from.
+- `--vpc VPC_ID` if the installation must run in a VPC of yours (a landing
+  zone, shared from your network account) instead of one Dosu makes for it.
+  The script finds two private subnets in different zones; name them with
+  `--private-subnets subnet-…,subnet-…` if it picks the wrong ones.
+- `--image-source REGISTRY/dosu-adx`: your copy in this account's ECR (step
+  4), which the installation's tasks pull from.
 
 Each check prints `ok`, `warn` or `FAIL`; a failure prints the command that
 fixes it where there is one. Fix them and run it again until it ends without
@@ -145,18 +147,18 @@ operator to send to Dosu. It holds IDs only.
 | Requirement | Why |
 | --- | --- |
 | Not signed in as the root user | Root can't assume roles, and shouldn't apply changes. |
-| An account dedicated to ADX (a warning) | `adx-manager` may change EC2, ECS and RDS resources account-wide, where AWS can't scope by name. |
+| An account dedicated to the installation (a warning) | `adx-manager` may change EC2, ECS and RDS resources account-wide, where AWS can't scope by name. |
 | Nothing named `adx` yet: the `adx-manager` role, `adx-*` secrets (live or scheduled for deletion), the state bucket, the ECS cluster, the RDS instance | The bootstrap and Dosu's stacks create them. A secret scheduled for deletion blocks a new one of the same name for up to 30 days. |
-| Fargate On-Demand vCPU quota of 12 or more (20 recommended) | ADX's tasks take about 10 vCPU at their default sizes, and an upgrade starts new tasks before it stops the old. New accounts often start at 6. |
-| Room for one more VPC and one Elastic IP | ADX makes its own VPC, with a NAT gateway. Not checked with `--vpc`. |
-| Your VPC and two private subnets in different zones (`--vpc`) | ADX's tasks and RDS run in them, and reach out through your NAT or firewall. |
+| Fargate On-Demand vCPU quota of 12 or more (20 recommended) | The installation's tasks take about 10 vCPU at their default sizes, and an upgrade starts new tasks before it stops the old. New accounts often start at 6. |
+| Room for one more VPC and one Elastic IP | Dosu gives the installation its own VPC, with a NAT gateway. Not checked with `--vpc`. |
+| Your VPC and two private subnets in different zones (`--vpc`) | The installation's tasks and RDS run in them, and reach out through your NAT or firewall. |
 | The zone holds the domain (`--dns zone:…`) | Dosu validates the certificate and points the domain there. |
-| The ECR repository (`--image-source` in your ECR) | ADX's tasks pull from it. |
+| The ECR repository (`--image-source` in your ECR) | The installation's tasks pull from it. |
 | Account-wide S3 Block Public Access (reported) | The bootstrap turns it on, unless you set `block_public_s3 = false` because your organization does already. |
 
-**With your own VPC**, ADX's tasks need outbound HTTPS to these, through your
-NAT or firewall. Give the list to whoever runs it. (In the VPC ADX makes,
-its own NAT gateway gives them that.)
+**With your own VPC**, the installation's tasks need outbound HTTPS to these,
+through your NAT or firewall. Give the list to whoever runs it. (In the VPC
+Dosu makes, its own NAT gateway gives them that.)
 
 - `telemetry.dosu.dev`: Dosu's license check and heartbeats. The first-admin
   job won't open sign-in without an answer from it.
@@ -176,7 +178,7 @@ its own NAT gateway gives them that.)
 ## 4. Verify the image's signature
 
 Every release image is multi-arch (amd64 and arm64) and signed with cosign by
-dosu-adx's release workflow; the signature travels with the image. Check the
+Dosu's release workflow; the signature travels with the image. Check the
 digest from H1 before anything runs it:
 
 ```bash
@@ -190,9 +192,10 @@ cosign verify $IMAGE@sha256:DIGEST \
 The identity and issuer are in H1 and in the release's notes on GitHub. A
 failure means don't deploy: tell Dosu.
 
-Copy the image and its signature into this account's ECR, in ADX's region,
-which ADX's tasks pull from, then verify the copy. Copy it with `oras`, which brings the signature
-along: cosign 3 keeps it as an OCI referrer, which `cosign copy` skips.
+Copy the image and its signature into this account's ECR, in the
+installation's region, which the installation's tasks pull from, then verify
+the copy. Copy it with `oras`, which brings the signature along: cosign 3
+keeps it as an OCI referrer, which `cosign copy` skips.
 
 ```bash
 REG=ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com
@@ -212,21 +215,21 @@ to it.
 
 ## 5. The identity provider's OAuth client
 
-People sign in to ADX with their company accounts, through one identity
-provider: Google Workspace, Okta, Microsoft Entra, or any other that speaks
-OpenID Connect. You make its OAuth client, so sign-in stays under your
+People sign in to the installation with their company accounts, through one
+identity provider: Google Workspace, Okta, Microsoft Entra, or any other that
+speaks OpenID Connect. You make its OAuth client, so sign-in stays under your
 control. Its redirect URI, for every provider, is
 `https://ADX_DOMAIN/auth/v1/callback`, exactly.
 
 - **Google Workspace.** In a Google Cloud project you own: Google Auth
   Platform → Audience: user type **Internal** (only your Workspace can use
   it). Then Clients → Create client: application type **Web application**,
-  name `ADX`, with that authorized redirect URI. Send Dosu the client ID.
+  name `Dosu`, with that authorized redirect URI. Send Dosu the client ID.
 - **Okta.** In the Okta Admin Console, create an app integration with the
   sign-in method **OIDC - OpenID Connect** and the application type **Web
-  Application**, put that URI under Sign-in redirect URIs, and assign the
-  app to the people who should use ADX. Send Dosu your Okta domain and the
-  client ID from the app's General tab.
+  Application**, put that URI under Sign-in redirect URIs, and assign the app
+  to the people who should use Dosu. Send Dosu your Okta domain and the client
+  ID from the app's General tab.
 - **Microsoft Entra.** In the Microsoft Entra admin center, register an app
   for a **single tenant**, add that URI as a redirect URI for the **Web**
   platform, and create a client secret under Certificates & secrets. Send
@@ -250,7 +253,7 @@ when you make it (Microsoft shows the secret's Value once): your operator
 keeps it for step 7 and nowhere else.
 
 ```text
-H4: identity provider for ADX
+H4: identity provider for Dosu
 
 Provider: Google Workspace / Okta / Microsoft Entra / another OpenID Connect provider
 Client ID:
@@ -266,11 +269,11 @@ One module, `adx-aws-bootstrap`, makes everything on your side in one apply:
 
 - `adx-manager`, the role Dosu assumes, with narrow permissions and explicit
   denies;
-- a task role and an execution role for each of ADX's workloads, and the
-  role of the function that runs ADX's jobs;
+- a task role and an execution role for each of the installation's workloads,
+  and the role of the function that runs its jobs;
 - the secrets, empty;
 - the bucket for Dosu's OpenTofu state;
-- optionally, a KMS key of yours for ADX's data;
+- optionally, a KMS key of yours for the installation's data;
 - S3 Block Public Access for the whole account.
 
 Its README
@@ -301,7 +304,7 @@ module "adx" {
   external_id   = "…" # H1
 
   # Optional:
-  # create_kms_key           = true  # a customer managed key for ADX's data
+  # create_kms_key           = true  # a customer managed key for the installation's data
   # kms_key_arn              = "…"   # or one of yours, instead
   # permissions_boundary_arn = "…"   # if an SCP requires one on new roles
   # block_public_s3          = false # only if your organization sets it already
@@ -389,7 +392,7 @@ step 10 when H7 arrives.
 With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Route 53 name servers. At the DNS provider for the parent
-domain, add four `NS` records named for ADX's subdomain (for
+domain, add four `NS` records named for the installation's subdomain (for
 `adx.example.com` under `example.com`, the name `adx`), one per name server.
 Then:
 
@@ -410,10 +413,10 @@ you read H7), that person opens `https://ADX_DOMAIN/auth/sign-in` and
 signs in with that email. No one else can sign in until they have. After
 that date, ask Dosu to open it again.
 
-**If you didn't**, H7 carries one command, `aws lambda invoke … adx-job-runner
-…`. When it arrives, with the person who will be the first admin at hand,
-run it as the account's admin. It runs ADX's first-admin job and waits for
-it, up to a few minutes:
+**If you didn't**, H7 carries one command,
+`aws lambda invoke … adx-job-runner …`. When it arrives, with the person who
+will be the first admin at hand, run it as the account's admin. It runs the
+installation's first-admin job and waits for it, up to a few minutes:
 
 ```bash
 aws lambda invoke --region REGION --function-name adx-job-runner … /dev/stdout   # exactly as in H7
@@ -449,6 +452,15 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   If Dosu asks for a job's or service's log (`aws logs tail /adx/init-job
   --since 1h`, say), read it first, then share what's relevant, never a
   secret. Each workload logs to `/adx/WORKLOAD`.
+- **A support window, when Dosu needs to debug.** Rather than sending logs one
+  by one, set `support_window_expires` in your bootstrap to a time at most 7
+  days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may read the
+  installation's log groups (`/adx/*` and the job runner's) until then, and no
+  others. The access stops working by itself at that time. Nothing else
+  changes: no data or secrets, and live tail, exporting and streaming logs
+  stay denied. The CloudFormation template doesn't open a window: use the
+  module. Opening one for the first install saves most log requests. Set it
+  back to null and apply to close it early; CloudTrail records Dosu's reads.
 - **Watch CloudTrail** for `adx-manager` sessions: each names Dosu's
   operator as its source identity.
 - **Each release**: step 4 for the new digest, before Dosu upgrades.
@@ -456,10 +468,10 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   `adx-oidc-client-secret` (step 7's `put`), then ask Dosu to run the
   sign-in job again: the auth service keeps the secret the job gave it, and
   an apply runs the job only for a new release or other sign-in settings.
-- **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap`
-  (or `DosuAccess=false` on the stack), apply, and "Revoke active sessions"
-  on the `adx-manager` role in IAM to end those already open (an hour at
-  most). ADX keeps running.
+- **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap` (or
+  `DosuAccess=false` on the stack), apply, and "Revoke active sessions" on the
+  `adx-manager` role in IAM to end those already open (an hour at most). The
+  installation keeps running.
 
 ## Troubleshooting
 

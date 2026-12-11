@@ -71,6 +71,16 @@ variable "require_binauthz_on_cloud_run" {
   default     = true
 }
 
+variable "support_window_log_location" {
+  type    = string
+  default = "global"
+}
+variable "support_window_expires" {
+  description = "Open a support window until this time (RFC 3339, at most 7 days ahead): Dosu may read ADX's services' and jobs' logs until then. Null keeps it closed."
+  type        = string
+  default     = null
+}
+
 variable "dosu_access" {
   description = "False, and apply, to revoke Dosu's access. ADX keeps running."
   type        = bool
@@ -90,6 +100,8 @@ module "adx" {
   shared_vpc_subnets            = var.shared_vpc_subnets
   require_binauthz_on_cloud_run = var.require_binauthz_on_cloud_run
   dosu_access                   = var.dosu_access
+  support_window_expires        = var.support_window_expires
+  support_window_log_location   = var.support_window_log_location
 }
 
 output "bootstrap" {

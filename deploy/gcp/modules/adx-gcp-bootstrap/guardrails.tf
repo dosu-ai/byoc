@@ -62,8 +62,8 @@ locals {
     # (gke.tf).
     "container.",
 
-    # Logs can hold customer data. A customer who wants Dosu to read them
-    # grants roles/logging.viewer separately.
+    # Logs can hold customer data. The support window (support.tf) lets
+    # Dosu read them, until a time the customer sets, outside this role.
     "logging.logEntries.",
     "logging.privateLogEntries.",
   ]

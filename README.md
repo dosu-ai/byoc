@@ -1,10 +1,10 @@
 # Dosu BYOC Customer Resources
 
-Everything you need to run Dosu ADX in your own cloud account (Bring Your Own
+Everything you need to run Dosu in your own cloud account (Bring Your Own
 Cloud). You apply these modules and scripts with your own credentials, so you
 stay in control of what Dosu can access.
 
-This repository matches **ADX v0.44.0**. Dosu publishes it automatically
+This repository matches **Dosu v0.45.0**. Dosu publishes it automatically
 with each release, so please don't open pull requests here: any changes would
 be replaced by the next release. If something looks wrong or you need help,
 contact your Dosu team.
@@ -22,7 +22,7 @@ Pick the platform you run on. Each one has three pieces:
 
 ### AWS: Amazon ECS
 
-Runs ADX in an AWS account dedicated to it.
+Runs Dosu in an AWS account dedicated to it.
 
 - Guide: [deploy/aws/docs/ecs/byoc/customer-agent.md](deploy/aws/docs/ecs/byoc/customer-agent.md)
 - Module: [adx-aws-bootstrap](deploy/aws/modules/adx-aws-bootstrap)
@@ -30,7 +30,7 @@ Runs ADX in an AWS account dedicated to it.
 
 ### AWS: Amazon EKS
 
-Runs ADX in your existing EKS cluster.
+Runs Dosu in your existing EKS cluster.
 
 - Guide: [deploy/aws/docs/eks/byoc/customer-agent.md](deploy/aws/docs/eks/byoc/customer-agent.md)
 - Module: [adx-eks-customer](deploy/aws/modules/adx-eks-customer), which
@@ -41,7 +41,7 @@ Runs ADX in your existing EKS cluster.
 
 ### Google Cloud: GKE
 
-Runs ADX in your existing GKE cluster.
+Runs Dosu in your existing GKE cluster.
 
 - Guide: [deploy/gcp/docs/gke/byoc/customer-agent.md](deploy/gcp/docs/gke/byoc/customer-agent.md)
 - Module: [adx-gke-customer](deploy/gcp/modules/adx-gke-customer), which
@@ -49,17 +49,17 @@ Runs ADX in your existing GKE cluster.
   access) and [adx-k8s-bootstrap](deploy/k8s/modules/adx-k8s-bootstrap)
   (cluster access)
 - Preflight: [deploy/gcp/scripts/gke-preflight.sh](deploy/gcp/scripts/gke-preflight.sh)
-- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.44.0&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.45.0&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/gke/tutorial.md))
 
 ### Google Cloud: Cloud Run
 
-Runs ADX on Cloud Run in your Google Cloud project.
+Runs Dosu on Cloud Run in your Google Cloud project.
 
 - Guide: [deploy/gcp/docs/cloudrun/byoc/customer-agent.md](deploy/gcp/docs/cloudrun/byoc/customer-agent.md)
 - Module: [adx-gcp-bootstrap](deploy/gcp/modules/adx-gcp-bootstrap)
 - Preflight: [deploy/gcp/scripts/cloudrun-preflight.sh](deploy/gcp/scripts/cloudrun-preflight.sh)
-- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.44.0&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.45.0&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/cloudrun/tutorial.md))
 
 ## Other ways to deploy
@@ -68,7 +68,7 @@ Runs ADX on Cloud Run in your Google Cloud project.
   instead of Terraform, [deploy/aws/cloudformation](deploy/aws/cloudformation/README.md)
   has adx-aws-bootstrap as a stack for ECS or EKS. It is generated from the
   module, so it grants exactly the same access.
-- **Argo CD or Flux (EKS and GKE).** To install ADX with your own GitOps
+- **Argo CD or Flux (EKS and GKE).** To install Dosu with your own GitOps
   tooling, use the Helm chart in [deploy/k8s/chart/adx](deploy/k8s/chart/adx/README.md)
   (see "Installing with Argo CD" in its README).
 
@@ -78,18 +78,18 @@ Reference the module for your platform at this release's tag:
 
 ```hcl
 # AWS: ECS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=v0.44.0"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=v0.45.0"
 # AWS: EKS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=v0.44.0"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=v0.45.0"
 # Google Cloud: GKE
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=v0.44.0"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=v0.45.0"
 # Google Cloud: Cloud Run
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gcp-bootstrap?ref=v0.44.0"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gcp-bootstrap?ref=v0.45.0"
 ```
 
 ## Verify the image
 
-The ADX image for this release is `ghcr.io/dosu-ai/dosu-adx:0.44.0`. It is
+The Dosu image for this release is `ghcr.io/dosu-ai/dosu-adx:0.45.0`. It is
 signed with cosign, so you can confirm it was built by Dosu's release
 workflow:
 

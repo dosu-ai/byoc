@@ -179,6 +179,9 @@
     "anthropicBaseUrl": {
       "type": "string"
     },
+    "telemetryUrl": {
+      "enum": ["", "https://telemetry.dosu.dev", "https://telemetry.staging.dosu.dev"]
+    },
     "llm": {
       "type": "object",
       "additionalProperties": false,

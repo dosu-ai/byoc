@@ -1,12 +1,13 @@
-# Deploying ADX on EKS: the customer's agent
+# Deploying Dosu on EKS: the customer's agent
 
 You are a coding agent working for a Dosu customer, in the customer's own AWS
-account, with their credentials. Together with Dosu, who works from its own
-side at the same time, you are standing up ADX, Dosu's agent experience
-platform, in the customer's EKS cluster. Your side is small and
-stays in your hands: you create the role Dosu deploys through, the secrets,
-and the cluster's guardrails. Dosu then deploys everything else through that
-role, and can't read your data or your secrets.
+account, with their credentials. Together with the Dosu team, who work from
+their own side at the same time, you are standing up the customer's Dosu
+installation in their EKS cluster. Below, "Dosu" alone means the Dosu team,
+and "the installation" means what you deploy. Your side is small and stays in
+your hands: you create the role Dosu deploys through, the secrets, and the
+cluster's guardrails. Dosu then deploys everything else through that role, and
+can't read your data or your secrets.
 
 This file is all you need: it doesn't assume you can see anything Dosu
 uses.
@@ -60,14 +61,14 @@ are the record of this deployment on your side.
   (not the root user), and cluster-admin on the cluster.
 - OpenTofu 1.10 or later (or Terraform 1.11), the AWS CLI v2, `kubectl`,
   `helm`, `cosign` 3.x, `oras`, `dig`, `curl`.
-- Access to the DNS for ADX's domain (unless you use a hostname of Dosu's,
-  below), and admin access to the identity provider people will sign in
-  through, for its OAuth client (step 5): a Google Cloud project of your
-  Google Workspace, or Okta, Microsoft Entra or another OpenID Connect
+- Access to the DNS for the installation's domain (unless you use a hostname
+  of Dosu's, below), and admin access to the identity provider people will
+  sign in through, for its OAuth client (step 5): a Google Cloud project of
+  your Google Workspace, or Okta, Microsoft Entra or another OpenID Connect
   provider.
-- The person who will be ADX's first admin, with an account at that
-  provider (with Google, in the Workspace that will use ADX). If you know
-  their email now, give it to the preflight (step 2) and they can sign in
+- The person who will be the installation's first admin, with an account at
+  that provider (with Google, in the Workspace that will use Dosu). If you
+  know their email now, give it to the preflight (step 2) and they can sign in
   any time in the week after H7. If not, they need to be available during
   step 10.
 
@@ -108,20 +109,21 @@ chmod +x eks-preflight.sh
 ```
 
 - `--dns`: `zone:ZONE_ID` if a Route 53 hosted zone in this account already
-  holds ADX's domain or its parent (Dosu then writes only records for ADX's
-  domain and the names under it), or `delegate` if Dosu should create a zone
-  for ADX's domain and you'll delegate to it from the parent domain's DNS
-  (step 9), or `dosu` to use the hostname of Dosu's that H1 offers (such as
-  `acme.cloud.dosu.dev`) as `--domain`: Dosu creates its zone in your account
-  and delegates to it from Dosu's own DNS, so you touch no DNS at all. Pick
-  `dosu` if you don't want to change your DNS now; moving ADX to a domain of
-  yours later means a new redirect URI at your identity provider and a
-  certificate, which Dosu does in an upgrade.
-- `--first-admin-email`: optional. The person who will be ADX's first admin,
-  if you know who it is now. The first sign-in then opens to that email
-  alone, for seven days after the install, so no one needs to run a job.
-  Leave it out to choose on the day (step 10). With Google, it must be in
-  one of the `--workspace-domains`.
+  holds the installation's domain or its parent (Dosu then writes only records
+  for the installation's domain and the names under it), or `delegate` if Dosu
+  should create a zone for the installation's domain and you'll delegate to it
+  from the parent domain's DNS (step 9), or `dosu` to use the hostname of
+  Dosu's that H1 offers (such as `acme.cloud.dosu.dev`) as `--domain`: Dosu
+  creates its zone in your account and delegates to it from Dosu's own DNS, so
+  you touch no DNS at all. Pick `dosu` if you don't want to change your DNS
+  now; moving the installation to a domain of yours later means a new redirect
+  URI at your identity provider and a certificate, which Dosu does in an
+  upgrade.
+- `--first-admin-email`: optional. The person who will be the installation's
+  first admin, if you know who it is now. The first sign-in then opens to that
+  email alone, for seven days after the install, so no one needs to run a job.
+  Leave it out to choose on the day (step 10). With Google, it must be in one
+  of the `--workspace-domains`.
 - `--sign-in-host HOST` if people will sign in through Okta, Microsoft Entra
   or another OpenID Connect provider rather than Google (step 5): your Okta
   domain, `login.microsoftonline.com`, or the host of the provider's issuer.
@@ -144,18 +146,19 @@ It holds IDs and ARNs only.
 | Version policy (a warning, not a stop) | With `EXTENDED`, AWS's default, EKS bills extended support once the version leaves standard support (1.35 on 2027-03-27). |
 | Access entries on (`API` or `API_AND_CONFIG_MAP`) | Dosu's role reaches the cluster through one. |
 | The EKS Pod Identity Agent (built into Auto Mode) | The workloads that call AWS get their roles through it. |
-| An IAM OIDC provider for the cluster | The External Secrets Operator reads ADX's secrets through it. |
-| A load balancer controller: Auto Mode's, or the AWS Load Balancer Controller | It makes ADX's load balancer. On Auto Mode, step 6 adds the IngressClass it doesn't make. |
-| The External Secrets Operator | It copies ADX's secrets from Secrets Manager into the cluster. |
-| Nodes on EC2, not Fargate, and one with 4 vCPU or more | Pod Identity doesn't run on Fargate; seshi-worker requests 3 vCPU and 8 GiB. Auto Mode adds a big enough node itself. |
-| The API endpoint admits Dosu's CIDRs | Dosu installs ADX through it. A private-only endpoint needs pull mode: say so to Dosu and stop. |
+| An IAM OIDC provider for the cluster | The External Secrets Operator reads the installation's secrets through it. |
+| A load balancer controller: Auto Mode's, or the AWS Load Balancer Controller | It makes the installation's load balancer. On Auto Mode, step 6 adds the IngressClass it doesn't make. |
+| The External Secrets Operator | It copies the installation's secrets from Secrets Manager into the cluster. |
+| Nodes on EC2, not Fargate, and one with 4 vCPU or more | Pod Identity doesn't run on Fargate; `seshi-worker`, the session store's worker, requests 3 vCPU and 8 GiB. Auto Mode adds a big enough node itself. |
+| The API endpoint admits Dosu's CIDRs | Dosu deploys the installation through it. A private-only endpoint needs pull mode: say so to Dosu and stop. |
 | Control-plane audit logging (a warning) | It records each request Dosu makes, as `adx-manager:SESSION`. |
 | Two private subnets in different AZs | For RDS. The script finds them by the `kubernetes.io/role/internal-elb` tag; fill them in by hand if yours aren't tagged. |
 | The zone holds the domain (`--dns zone:…`) | Dosu validates the certificate and points the domain there. |
 | Outbound HTTPS from pods | See below. |
 
-ADX's pods need outbound HTTPS to these, and the script checks the first six
-from a throwaway pod. Give the list to whoever runs your firewall or proxy:
+The installation's pods need outbound HTTPS to these, and the script checks
+the first six from a throwaway pod. Give the list to whoever runs your
+firewall or proxy:
 
 - `telemetry.dosu.dev`: Dosu's license check and heartbeats. The first-admin
   job won't open sign-in without an answer from it.
@@ -178,10 +181,10 @@ from a throwaway pod. Give the list to whoever runs your firewall or proxy:
 ## 4. Verify the image's signature
 
 Every release image is multi-arch (amd64 and arm64) and signed with cosign by
-dosu-adx's release workflow; the signature is copied along with the image, so
-it verifies in Dosu's ECR repository as it does in your mirror. Check the
-digest from H1 before anything runs it, as anyone in your account with ECR
-read access:
+Dosu's release workflow; the signature is copied along with the image, so it
+verifies in Dosu's ECR repository as it does in your mirror. Check the digest
+from H1 before anything runs it, as anyone in your account with ECR read
+access:
 
 ```bash
 IMAGE=961884801455.dkr.ecr.us-west-2.amazonaws.com/dosu-adx   # H1
@@ -218,21 +221,21 @@ to it.
 
 ## 5. The identity provider's OAuth client
 
-People sign in to ADX with their company accounts, through one identity
-provider: Google Workspace, Okta, Microsoft Entra, or any other that speaks
-OpenID Connect. You make its OAuth client, so sign-in stays under your
+People sign in to the installation with their company accounts, through one
+identity provider: Google Workspace, Okta, Microsoft Entra, or any other that
+speaks OpenID Connect. You make its OAuth client, so sign-in stays under your
 control. Its redirect URI, for every provider, is
 `https://ADX_DOMAIN/auth/v1/callback`, exactly.
 
 - **Google Workspace.** In a Google Cloud project you own: Google Auth
   Platform → Audience: user type **Internal** (only your Workspace can use
   it). Then Clients → Create client: application type **Web application**,
-  name `ADX`, with that authorized redirect URI. Send Dosu the client ID.
+  name `Dosu`, with that authorized redirect URI. Send Dosu the client ID.
 - **Okta.** In the Okta Admin Console, create an app integration with the
   sign-in method **OIDC - OpenID Connect** and the application type **Web
-  Application**, put that URI under Sign-in redirect URIs, and assign the
-  app to the people who should use ADX. Send Dosu your Okta domain and the
-  client ID from the app's General tab.
+  Application**, put that URI under Sign-in redirect URIs, and assign the app
+  to the people who should use Dosu. Send Dosu your Okta domain and the client
+  ID from the app's General tab.
 - **Microsoft Entra.** In the Microsoft Entra admin center, register an app
   for a **single tenant**, add that URI as a redirect URI for the **Web**
   platform, and create a client secret under Certificates & secrets. Send
@@ -256,7 +259,7 @@ when you make it (Microsoft shows the secret's Value once): your operator
 keeps it for step 7 and nowhere else.
 
 ```text
-H4: identity provider for ADX
+H4: identity provider for Dosu
 
 Provider: Google Workspace / Okta / Microsoft Entra / another OpenID Connect provider
 Client ID:
@@ -280,11 +283,11 @@ In AWS:
 
 In the cluster:
 
-- ADX's namespace and ServiceAccounts;
+- the installation's namespace and ServiceAccounts;
 - `adx-manager`'s Role, in the `adx` namespace only, with no access to
   Secrets, exec, logs or anything cluster-scoped;
-- the admission policies that hold every ADX pod to its own identity,
-  command and image;
+- the admission policies that hold every pod of the installation to its own
+  identity, command and image;
 - the SecretStore;
 - on Auto Mode, the IngressClass `alb`.
 
@@ -339,7 +342,7 @@ module "adx" {
 
   # Optional:
   # admission_mode           = "deny"         # after a clean upgrade; starts at "warn"
-  # create_kms_key           = true           # a customer managed key for ADX's data
+  # create_kms_key           = true           # a customer managed key for the installation's data
   # permissions_boundary_arn = "…"            # if an SCP requires one on new roles
   # block_public_s3          = true           # S3 Block Public Access for the whole account
 }
@@ -442,7 +445,7 @@ step 10 when H7 arrives.
 With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Route 53 name servers. At the DNS provider for the parent
-domain, add four `NS` records named for ADX's subdomain (for
+domain, add four `NS` records named for the installation's subdomain (for
 `adx.example.com` under `example.com`, the name `adx`), one per name server.
 Then:
 
@@ -498,6 +501,18 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 - **Logs, when Dosu asks.** `adx-manager` can't read pod logs, by design. If
   Dosu asks for a job's or pod's log (`kubectl -n adx logs job/adx-init`,
   say), read it first, then share what's relevant, never a secret.
+- **A support window, when Dosu needs to debug.** Rather than sending logs
+  one by one, set `support_window_expires` in your bootstrap to a time at
+  most 7 days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may
+  read the CloudWatch log groups you name in `support_window_log_groups`
+  until then, and no others. Name groups that hold only the `adx`
+  namespace's logs, which your cluster ships there (Container Insights'
+  `/aws/containerinsights/CLUSTER/application` holds every namespace's). The
+  access stops working by itself at that time. Nothing else changes: no
+  data, secrets or access in the cluster, and live tail, exporting and
+  streaming logs stay denied. The CloudFormation template doesn't open a
+  window: use the module. Opening one for the first install saves most log requests. Set it
+  back to null and apply to close it early; CloudTrail records Dosu's reads.
 - **Watch the audit log** for `adx-manager:` sessions (CloudWatch Logs,
   `/aws/eks/CLUSTER/cluster`).
 - **Admission warnings.** `kubectl get events -n adx | grep -i admission`. After
@@ -520,7 +535,7 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   Its log ends with `people sign in through …`.
 - **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap`, apply,
   and "Revoke active sessions" on the `adx-manager` role in IAM to end those
-  already open (an hour at most). ADX keeps running.
+  already open (an hour at most). The installation keeps running.
 
 ## Troubleshooting
 

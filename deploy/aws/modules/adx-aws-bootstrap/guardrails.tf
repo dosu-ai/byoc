@@ -5,7 +5,7 @@
 locals {
   guardrail_policies = {
     # Your data: in buckets, secrets, the database, EFS and logs.
-    data = [
+    data = concat([
       {
         # Session data: no object in any bucket but the state bucket. Listing
         # stays: S3 checks a bucket exists with ListBucket's permission, so
@@ -114,19 +114,15 @@ locals {
         ]
         Resource = "*"
       },
+      # Logs can hold your data: reading them is denied, outside a support
+      # window you open (support.tf, no_log_reads).
+      ], local.no_log_reads, [
       {
-        # Logs can hold your data. Reading them, querying them, exporting them
-        # or streaming them elsewhere. A customer who wants Dosu to read logs
-        # attaches CloudWatchLogsReadOnlyAccess to adx-manager and removes
-        # this statement's actions from it.
+        # Unmasking, exporting, tailing or streaming logs elsewhere, window
+        # or not.
         Sid    = "NoLogContents"
         Effect = "Deny"
         Action = [
-          "logs:GetLogEvents",
-          "logs:FilterLogEvents",
-          "logs:GetLogRecord",
-          "logs:StartQuery",
-          "logs:GetQueryResults",
           "logs:StartLiveTail",
           "logs:Unmask",
           "logs:CreateExportTask",
@@ -141,7 +137,7 @@ locals {
         ]
         Resource = "*"
       },
-    ]
+    ])
 
     # Identities, keys, shells and the account itself.
     control = [

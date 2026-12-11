@@ -20,6 +20,9 @@ module "gcp" {
   dosu_service_account = var.dosu_service_account
   dosu_access          = var.dosu_access
 
+  support_window_expires      = var.support_window_expires
+  support_window_log_location = var.support_window_log_location
+
   runtime = "gke"
   gke = {
     cluster_name         = var.cluster_name

@@ -299,10 +299,13 @@ Resources:
           Action: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite', 'elasticfilesystem:ClientRootAccess',
             'elasticfilesystem:PutFileSystemPolicy', 'elasticfilesystem:DeleteFileSystemPolicy']
           Resource: '*'
+        - Sid: NoLogReads
+          Effect: Deny
+          Action: ['logs:GetLogEvents', 'logs:FilterLogEvents', 'logs:StartQuery', 'logs:GetQueryResults', 'logs:GetLogRecord']
+          Resource: '*'
         - Sid: NoLogContents
           Effect: Deny
-          Action: ['logs:GetLogEvents', 'logs:FilterLogEvents', 'logs:GetLogRecord', 'logs:StartQuery', 'logs:GetQueryResults',
-            'logs:StartLiveTail', 'logs:Unmask', 'logs:CreateExportTask', 'logs:PutSubscriptionFilter', 'logs:PutDestination*',
+          Action: ['logs:StartLiveTail', 'logs:Unmask', 'logs:CreateExportTask', 'logs:PutSubscriptionFilter', 'logs:PutDestination*',
             'logs:PutDelivery*', 'logs:CreateDelivery', 'logs:PutResourcePolicy', 'logs:PutAccountPolicy', 'logs:PutDataProtectionPolicy',
             'logs:DeleteDataProtectionPolicy']
           Resource: '*'

@@ -90,6 +90,12 @@ separateEmbeddingKey: false
 openaiBaseUrl: ""
 anthropicBaseUrl: ""
 
+# Dosu's telemetry service, which checks the license and takes usage:
+# empty for production (https://telemetry.dosu.dev), or
+# https://telemetry.staging.dosu.dev for a test installation with a license
+# staging issued. No other value is accepted.
+telemetryUrl: ""
+
 # The models' provider. Empty keeps OpenAI for GPT and Anthropic for Claude.
 # provider: openai, anthropic, bedrock, vertex, azure or openrouter, for every
 # model family; claudeProvider and gptProvider override it for one family.

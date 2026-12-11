@@ -250,6 +250,166 @@ run "revoke_dosu_access" {
   }
 }
 
+run "clock" {
+  command = apply
+
+  module {
+    source = "./tests/clock"
+  }
+}
+
+run "support_window_closed_by_default" {
+  command = apply
+
+  assert {
+    condition     = length(aws_iam_policy.manager_support_window) == 0 && output.support_window == null
+    error_message = "With no support_window_expires, adx-manager must get no log access."
+  }
+  assert {
+    condition = length([
+      for st in jsondecode(aws_iam_policy.manager_guardrails["data"].policy).Statement : st
+      if st.Sid == "NoLogReads" && try(st.Resource, null) == "*" && try(st.Condition, null) == null && length(st.Action) == 5
+    ]) == 1
+    error_message = "With the window closed, NoLogReads must deny every read, everywhere, at all times."
+  }
+}
+
+run "support_window_open_on_ecs" {
+  command = apply
+
+  variables {
+    support_window_expires = run.clock.in_72h
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.manager_support_window) == 1
+    error_message = "An open support window must attach its policy to adx-manager."
+  }
+  assert {
+    condition = jsondecode(aws_iam_policy.manager_support_window[0].policy).Statement[0].Resource == [
+      "arn:aws:logs:us-west-2:123456789012:log-group:/adx/*",
+      "arn:aws:logs:us-west-2:123456789012:log-group:/adx/*:*",
+      "arn:aws:logs:us-west-2:123456789012:log-group:/aws/lambda/adx-*",
+      "arn:aws:logs:us-west-2:123456789012:log-group:/aws/lambda/adx-*:*",
+    ]
+    error_message = "On ECS the window must cover ADX's log groups only."
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_policy.manager_support_window[0].policy).Statement :
+      st.Condition.DateLessThan["aws:CurrentTime"] == var.support_window_expires
+    ])
+    error_message = "Every statement of the window must end at support_window_expires."
+  }
+  assert {
+    condition = length(setintersection(
+      flatten([for st in jsondecode(aws_iam_policy.manager_support_window[0].policy).Statement : st.Action]),
+      ["logs:DescribeQueries", "logs:StartLiveTail", "logs:CreateExportTask", "logs:Unmask"],
+    )) == 0
+    error_message = "The window must not list others' queries, tail, export or unmask logs."
+  }
+  assert {
+    condition = length([
+      for st in jsondecode(aws_iam_policy.manager_guardrails["data"].policy).Statement : st
+      if st.Sid == "NoLogReads" && try(st.Condition, null) == null && try(st.NotResource, null) == jsondecode(aws_iam_policy.manager_support_window[0].policy).Statement[0].Resource
+    ]) == 1
+    error_message = "While the window is open, reads outside its groups must stay denied, unconditionally."
+  }
+  assert {
+    condition = length([
+      for st in jsondecode(aws_iam_policy.manager_guardrails["data"].policy).Statement : st
+      if st.Sid == "NoLogReadsAfterWindow" && try(st.Resource, null) == "*" && try(st.Condition.DateGreaterThan["aws:CurrentTime"], null) == var.support_window_expires
+    ]) == 1
+    error_message = "While the window is open, every read must be denied from its end on."
+  }
+  assert {
+    condition = alltrue([
+      for st in jsondecode(aws_iam_policy.manager_guardrails["data"].policy).Statement :
+      try(st.Condition, null) == null && contains(st.Action, "logs:CreateExportTask") && contains(st.Action, "logs:Unmask") && contains(st.Action, "logs:StartLiveTail") if st.Sid == "NoLogContents"
+    ])
+    error_message = "Exporting, tailing, streaming and unmasking logs must stay denied while the window is open."
+  }
+}
+
+run "support_window_on_eks_needs_groups" {
+  command = plan
+
+  variables {
+    runtime                = "eks"
+    eks                    = { cluster_name = "prod" }
+    support_window_expires = run.clock.in_24h
+  }
+
+  expect_failures = [aws_iam_policy.manager_support_window]
+}
+
+run "support_window_on_eks" {
+  command = apply
+
+  variables {
+    runtime                   = "eks"
+    eks                       = { cluster_name = "prod" }
+    support_window_expires    = run.clock.in_24h
+    support_window_log_groups = ["/eks/prod/adx"]
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_policy.manager_support_window[0].policy).Statement[0].Resource == [
+      "arn:aws:logs:us-west-2:123456789012:log-group:/eks/prod/adx",
+      "arn:aws:logs:us-west-2:123456789012:log-group:/eks/prod/adx:*",
+    ]
+    error_message = "On EKS the window must cover the groups named in support_window_log_groups."
+  }
+}
+
+run "support_window_past_is_closed" {
+  command = apply
+
+  variables {
+    support_window_expires = "2020-01-01T00:00:00Z"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.manager_support_window) == 0 && output.support_window == null
+    error_message = "A support window whose time has passed must grant nothing."
+  }
+}
+
+run "support_window_needs_dosu_access" {
+  command = apply
+
+  variables {
+    dosu_access            = false
+    support_window_expires = run.clock.in_24h
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.manager_support_window) == 0
+    error_message = "With dosu_access = false, the support window must grant nothing."
+  }
+}
+
+run "support_window_at_most_a_week" {
+  command = plan
+
+  variables {
+    support_window_expires = run.clock.in_200h
+  }
+
+  expect_failures = [aws_iam_policy.manager_support_window]
+}
+
+run "support_window_rejects_bad_inputs" {
+  command = plan
+
+  variables {
+    support_window_expires    = "next friday"
+    support_window_log_groups = []
+  }
+
+  expect_failures = [var.support_window_expires, var.support_window_log_groups]
+}
+
 run "runtime_roles_are_scoped" {
   command = apply
 

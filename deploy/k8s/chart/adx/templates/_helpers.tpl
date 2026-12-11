@@ -299,7 +299,6 @@ http://adx-auth.{{ .Release.Namespace }}.svc:9999
   "DBOS_CONDUCTOR_KEY" ""
   "DBOS__APPVERSION" "adx"
   "RUN_SCHEDULES" "true"
-  "ALLOW_PRIVATE_STORAGE_ENDPOINTS" "true"
   "DB_POOL_SIZE" "8"
   "DB_POOL_MAX_OVERFLOW" "8"
   "DBOS_CONNECTION_POOL_SIZE" "6"
@@ -321,6 +320,7 @@ http://adx-auth.{{ .Release.Namespace }}.svc:9999
 -}}
 {{- with .Values.openaiBaseUrl }}{{ $_ := set $env "OPENAI_BASE_URL" . }}{{ end -}}
 {{- with .Values.anthropicBaseUrl }}{{ $_ := set $env "ANTHROPIC_BASE_URL" . }}{{ end -}}
+{{- with .Values.telemetryUrl }}{{ $_ := set $env "ADX_TELEMETRY_URL" . }}{{ end -}}
 {{- with .Values.cloudRegion }}{{ $_ := set $env "AWS_REGION" . }}{{ end -}}
 {{- with .Values.llm.provider }}{{ $_ := set $env "ADX_LLM_PROVIDER" . }}{{ end -}}
 {{- with .Values.llm.claudeProvider }}{{ $_ := set $env "ADX_CLAUDE_PROVIDER" . }}{{ end -}}

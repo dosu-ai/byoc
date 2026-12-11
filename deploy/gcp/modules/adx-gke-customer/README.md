@@ -1,7 +1,7 @@
 # adx-gke-customer
 
-Everything you apply for ADX on GKE, in one apply, with your own admin
-credentials on the project and cluster-admin on the cluster:
+Everything you apply for your Dosu installation on GKE, in one apply, with
+your own admin credentials on the project and cluster-admin on the cluster:
 
 - [adx-gcp-bootstrap](../adx-gcp-bootstrap) with `runtime = "gke"` makes
   `adx-manager` (the service account Dosu acts as) and lets it read the
@@ -10,9 +10,10 @@ credentials on the project and cluster-admin on the cluster:
   Operator, the grant that lets Dosu write the license key (and read none),
   the bucket for Dosu's state, and, by default, the project's Binary
   Authorization policy. Its README says exactly what Dosu may and may not do.
-- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes ADX's
-  namespace and ServiceAccounts and `adx-manager`'s Role, in that namespace
-  only. It also makes the admission policies and the SecretStore.
+- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes the
+  installation's namespace and ServiceAccounts and `adx-manager`'s Role, in
+  that namespace only. It also makes the admission policies and the
+  SecretStore.
 
 The second takes the first's `gke` output, so you pass nothing between them.
 To apply them separately, because the project's and the cluster's admins
@@ -48,7 +49,7 @@ module "adx" {
 
   cluster_name         = "prod"
   cluster_location     = "us-central1"
-  node_service_account = "…-compute@developer.gserviceaccount.com" # so the nodes can pull ADX's image
+  node_service_account = "…-compute@developer.gserviceaccount.com" # so the nodes can pull Dosu's image
 }
 
 output "bootstrap" {
@@ -72,6 +73,14 @@ https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://git
 
 The configuration it applies is [deploy/gcp/cloudshell/gke](../../cloudshell/gke).
 
+## Support window
+
+`support_window_expires = "2026-12-12T17:00:00Z"` (RFC 3339, at most 7 days
+ahead) lets Dosu read the installation's containers' logs, through a log view
+that holds only theirs, until then, and closes by itself at that time. Open
+one when Dosu needs to debug, and for the first install. See
+[adx-gcp-bootstrap](../adx-gcp-bootstrap/README.md#support-window).
+
 ## Pull mode
 
 `pull_mode = true` is for clusters where your own Argo CD or Flux installs
@@ -88,21 +97,23 @@ step 9a and [dosu-agent.md](../../docs/gke/byoc/dosu-agent.md) step 9.
 ## Binary Authorization
 
 By default the bootstrap sets the project's Binary Authorization policy to
-require Dosu's attestors. That replaces the project's **whole** policy,
-every cluster's rules in it, not only ADX's. It's enforced on the cluster
-once you turn Binary Authorization on for it
+require Dosu's attestors. That replaces the project's **whole** policy, every
+cluster's rules in it, not only the installation's. It's enforced on the
+cluster once you turn Binary Authorization on for it
 (`--binauthz-evaluation-mode PROJECT_SINGLETON_POLICY_ENFORCE`).
 
-If the project has a policy of its own you keep, set `binauthz_policy =
-false`: the bootstrap leaves it alone and needs no attestors. Add Dosu's
-attestors to your own policy for ADX's image if you want the check, and
-verify the image's cosign signature before each release either way.
+If the project has a policy of its own you keep, set
+`binauthz_policy = false`: the bootstrap leaves it alone and needs no
+attestors. Add Dosu's attestors to your own policy for Dosu's image if you
+want the check, and verify the image's cosign signature before each release
+either way.
 
 `dosu_access = false` ends Dosu's access, as in adx-gcp-bootstrap.
 
 ## Models on Vertex AI
 
-`vertex_ai_access = true` lets ADX's API and worker call models on Vertex AI
-in this project as their own service accounts (Workload Identity), with no
-model API keys, when Dosu's app stack sets `llm.provider = "vertex"`. Enable
-the models in Model Garden yourself: that accepts their terms.
+`vertex_ai_access = true` lets the installation's API and worker call models
+on Vertex AI in this project as their own service accounts (Workload
+Identity), with no model API keys, when Dosu's app stack sets
+`llm.provider = "vertex"`. Enable the models in Model Garden yourself: that
+accepts their terms.

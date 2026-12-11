@@ -110,3 +110,15 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+variable "support_window_expires" {
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read ADX's containers' logs, through a log view that holds only theirs, until then. Null keeps it closed; it closes by itself at that time. See adx-gcp-bootstrap's support.tf."
+  type        = string
+  default     = null
+}
+
+variable "support_window_log_location" {
+  description = "Where the project's _Default log bucket is: \"global\" unless your organization sets a default storage location for Cloud Logging (gcloud logging buckets list --project PROJECT shows it)."
+  type        = string
+  default     = "global"
+}

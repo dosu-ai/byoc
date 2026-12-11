@@ -1,4 +1,4 @@
-ADX is installing at {{ include "adx.url" . }}.
+Dosu is installing at {{ include "adx.url" . }}.
 
 The api and worker start once the seshi-tokens job has made adx-seshi-tokens:
   kubectl -n {{ .Release.Namespace }} get pods,jobs

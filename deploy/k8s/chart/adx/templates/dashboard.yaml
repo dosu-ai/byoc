@@ -25,8 +25,13 @@ spec:
       {{- end }}
     spec:
       {{- include "adx.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 30
       containers:
         - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           env:
             # The dashboard's server calls the API directly, in the cluster.
             - { name: DOSU_API_URL, value: "http://adx-api.{{ .Release.Namespace }}.svc:7001" }

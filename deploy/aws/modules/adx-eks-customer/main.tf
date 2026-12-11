@@ -12,6 +12,9 @@ module "aws" {
   external_id   = var.external_id
   dosu_access   = var.dosu_access
 
+  support_window_expires    = var.support_window_expires
+  support_window_log_groups = var.support_window_log_groups
+
   runtime = "eks"
   eks = {
     cluster_name      = var.cluster_name

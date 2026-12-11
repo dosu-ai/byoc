@@ -8,7 +8,7 @@ cluster_location = "us-central1" # its region, or zone if zonal
 
 dosu_service_account = "FROM_H1@….iam.gserviceaccount.com"
 
-# The nodes' service account (H2), so they can pull ADX's image. Leave it out
+# The nodes' service account (H2), so they can pull Dosu's image. Leave it out
 # if they already can.
 # node_service_account = "PROJECT_NUMBER-compute@developer.gserviceaccount.com"
 
@@ -24,8 +24,16 @@ binauthz_policy = false
 # A Shared VPC host project's subnets the cluster runs in (H2 warns if so).
 # shared_vpc_subnets = [{ project = "HOST_PROJECT", region = "us-central1", name = "SUBNET" }]
 
-# Your own CMEK key for ADX's data, or create_kms_key = true for one here.
+# Your own CMEK key for the installation's data, or create_kms_key = true for one here.
 # kms_key_id = "projects/…/locations/…/keyRings/…/cryptoKeys/…"
 
 # namespace = "adx"
 # labels    = { team = "platform" }
+
+# A support window: Dosu may read the installation's workloads' logs until this time, at most
+# 7 days ahead, and then it closes by itself. Open one for the first install
+# (three days covers it) so you don't have to send Dosu logs by hand; leave it
+# out to keep it closed. Set it again whenever Dosu needs to debug.
+# support_window_expires = "2026-12-12T17:00:00Z"
+# Only if your _Default log bucket is regional (gcloud logging buckets list):
+# support_window_log_location = "europe-west1"

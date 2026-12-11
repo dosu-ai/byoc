@@ -1,17 +1,17 @@
 # adx-eks-customer
 
-Everything you apply for ADX on EKS, in one apply, with your own admin
-credentials and cluster-admin:
+Everything you apply for your Dosu installation on EKS, in one apply, with
+your own admin credentials and cluster-admin:
 
 - [adx-aws-bootstrap](../adx-aws-bootstrap) with `runtime = "eks"` makes
   `adx-manager` (the role Dosu assumes) and its EKS access entry. It also
   makes the workloads' Pod Identity roles, the `adx-secrets` role for the
   External Secrets Operator (IRSA), the secrets (empty), and the bucket for
   Dosu's state. Its README says exactly what Dosu may and may not do.
-- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes ADX's
-  namespace and ServiceAccounts and `adx-manager`'s Role, in that namespace
-  only. It also makes the admission policies, the SecretStore and, on EKS
-  Auto Mode, the IngressClass `alb`.
+- [adx-k8s-bootstrap](../../../k8s/modules/adx-k8s-bootstrap) makes the
+  installation's namespace and ServiceAccounts and `adx-manager`'s Role, in
+  that namespace only. It also makes the admission policies, the SecretStore
+  and, on EKS Auto Mode, the IngressClass `alb`.
 
 The second takes the first's `eks` output, so you pass nothing between them.
 To apply them separately, because the account's and the cluster's admins
@@ -58,6 +58,15 @@ Send Dosu the `bootstrap` output (`deploy/aws/scripts/eks-preflight.sh after`
 writes it as `adx-bootstrap.json`). It holds ARNs and names, no secret
 values. Then fill the secrets its `provided_secrets` lists.
 
+## Support window
+
+`support_window_expires = "2026-12-12T17:00:00Z"` (RFC 3339, at most 7 days
+ahead), with `support_window_log_groups` naming CloudWatch log groups that
+hold only the installation's namespace's logs, lets Dosu read those until
+then, and closes by itself at that time. Open one when Dosu needs to debug,
+and for the first install. See
+[adx-aws-bootstrap](../adx-aws-bootstrap/README.md#support-window).
+
 ## Pull mode
 
 `pull_mode = true` is for clusters where your own Argo CD or Flux installs
@@ -70,5 +79,5 @@ installs nothing in the cluster, so you install the chart from
 shows, and make the DNS record and alarms yourself.
 
 `block_public_s3` is off here, unlike in adx-aws-bootstrap, since a cluster's
-account is seldom ADX's alone. `dosu_access = false` ends Dosu's access as
-there.
+account is seldom the installation's alone. `dosu_access = false` ends Dosu's
+access as there.

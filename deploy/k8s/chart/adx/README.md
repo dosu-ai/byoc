@@ -1,6 +1,6 @@
-# ADX's Helm chart
+# Dosu's Helm chart
 
-ADX on any Kubernetes cluster (1.30 or newer; CI installs it on 1.35, 1.36
+Dosu on any Kubernetes cluster (1.30 or newer; CI installs it on 1.35, 1.36
 and 1.37), from the same image the all-in-one container, ECS and Cloud Run
 run. Each process is its own workload, held to its own identity by
 `adx-k8s-bootstrap`. Apply that module to the namespace first: it creates the
@@ -14,31 +14,30 @@ under. The chart creates none of them, and holds no secret values.
 | api | Deployment + HPA | 1..3 | 7001 |
 | auth (GoTrue) | Deployment + HPA | 1..3 | 9999 |
 | worker (DBOS) | Deployment, `Recreate` | 1 | none |
-| seshi (`--roles api`) | Deployment + HPA | 1..3 | 7200 |
-| seshi-worker (`--roles worker`) | StatefulSet: never two | 1 | 7200 |
+| seshi, the session store (`--roles api`) | Deployment + HPA | 1..3 | 7200 |
+| seshi-worker, the session store's worker (`--roles worker`) | StatefulSet: never two | 1 | 7200 |
 | init, the ExternalSecrets, migrate | `pre-install`/`pre-upgrade` hooks, in that order | | |
 | seshi-tokens | Job, named for what it runs | | |
 | first-admin | suspended CronJob, run by hand | | |
 
 ## Secrets
 
-Pods read two Secrets: `adx-secrets` (everything but seshi's tokens) and
-`adx-seshi-tokens`. `secrets.provider` says how they are filled:
+Pods read two Secrets: `adx-secrets` (everything but the session store's
+tokens) and `adx-seshi-tokens`. `secrets.provider` says how they are filled:
 
 - `kubernetes`: create `adx-secrets` with what only you can give
   (`POSTGRES_PASSWORD`, `ADX_LICENSE_KEY`, `GOOGLE_CLIENT_SECRET` or, with
   `oidc`, `OIDC_CLIENT_SECRET`, the model keys in `llm.apiKeys`, and
-  `OPENAI_EMBEDDING_API_KEY` with
-  `separateEmbeddingKey`). The init job adds the generated keys and the
-  seshi-tokens job makes `adx-seshi-tokens`. Needs
-  `database.passwordMode: provided`.
+  `OPENAI_EMBEDDING_API_KEY` with `separateEmbeddingKey`). The init job adds
+  the generated keys and the `seshi-tokens` job makes `adx-seshi-tokens`.
+  Needs `database.passwordMode: provided`.
 - `external-secrets`: the External Secrets Operator copies both from your
   cloud's secret store, through the bootstrap's SecretStore `adx`. The jobs
   write the store and ask the operator to sync. `secrets.externalSecrets.names`
   lists every secret's name there (the cloud bootstrap's outputs).
 
 The api and worker wait for `adx-seshi-tokens`: the kubelet retries until the
-seshi-tokens job has made it.
+`seshi-tokens` job has made it.
 
 ## Model providers
 
@@ -164,16 +163,17 @@ What to know:
 
 - Argo CD runs Helm's hooks as its own, hook weights becoming waves. In
   PreSync: `adx-init` (-20) writes the generated secrets to the store,
-  `ExternalSecret/adx-secrets` (-10) copies them, and `adx-migrate` (-5)
-  reads `POSTGRES_PASSWORD`. Argo CD waits for each to be healthy, so the
-  ExternalSecret's first sync finds every secret. The Sync phase has its
-  own waves, from `argocd.argoproj.io/sync-wave` annotations Helm ignores:
-  everything else, seshi included (0); the `adx-seshi-tokens-*` job (1),
-  which waits for seshi and makes the tokens; `ExternalSecret/adx-seshi-tokens`
-  (2), a Sync hook in Argo CD though a pre-install hook in Helm; then
-  `adx-api`, `adx-worker`, the api's HPA and PDB, and the `adx-data` claim
-  (3). `adx-first-admin-named` is PostSync. Argo CD runs every hook on every
-  sync, self-heal included. None of them replaces what exists.
+  `ExternalSecret/adx-secrets` (-10) copies them, and `adx-migrate` (-5) reads
+  `POSTGRES_PASSWORD`. Argo CD waits for each to be healthy, so the
+  ExternalSecret's first sync finds every secret. The Sync phase has its own
+  waves, from `argocd.argoproj.io/sync-wave` annotations Helm ignores:
+  everything else, the session store included (0); the `adx-seshi-tokens-*`
+  job (1), which waits for the session store and makes the tokens;
+  `ExternalSecret/adx-seshi-tokens` (2), a Sync hook in Argo CD though a
+  pre-install hook in Helm; then `adx-api`, `adx-worker`, the api's HPA and
+  PDB, and the `adx-data` claim (3). `adx-first-admin-named` is PostSync. Argo
+  CD runs every hook on every sync, self-heal included. None of them replaces
+  what exists.
 - With External Secrets, the store must hold what only you and Dosu can
   give before the first sync, or `ExternalSecret/adx-secrets` fails and the
   sync with it: Dosu
@@ -198,18 +198,18 @@ What to know:
   hold it to `adx-manager`'s Role as well, give the bootstrap
   `manager_user = "system:serviceaccount:argocd:argocd-application-controller"`
   and run that controller without cluster-wide rights.
-- On GKE, Argo CD can run in ADX's cluster while the project has no Binary
-  Authorization policy of the bootstrap's (`binauthz_policy = false`, as the
-  GKE guides set it). With the policy on, only images Dosu signed run
-  anywhere in the cluster, Argo CD's included.
+- On GKE, Argo CD can run in your Dosu installation's cluster while the
+  project has no Binary Authorization policy of the bootstrap's
+  (`binauthz_policy = false`, as the GKE guides set it). With the policy on,
+  only images Dosu signed run anywhere in the cluster, Argo CD's included.
 
 On EKS:
 
-- Nothing of ADX's holds images cluster-wide, so Argo CD can run in ADX's
-  cluster: `adx-k8s-bootstrap`'s admission policies bind to ADX's namespace
-  alone, and EKS has no Binary Authorization. A policy engine of your own
-  (Kyverno, Gatekeeper, a Sigstore policy controller) must admit Argo CD's
-  images and ADX's `image.repository`.
+- Nothing of the installation's holds images cluster-wide, so Argo CD can run
+  in its cluster: `adx-k8s-bootstrap`'s admission policies bind to its
+  namespace alone, and EKS has no Binary Authorization. A policy engine of
+  your own (Kyverno, Gatekeeper, a Sigstore policy controller) must admit Argo
+  CD's images and Dosu's `image.repository`.
 - The identities need nothing from Argo CD. `adx-aws-bootstrap` makes the
   Pod Identity associations for `adx-seshi`, `adx-seshi-worker` and
   `adx-migrate`, and `adx-k8s-bootstrap` makes those ServiceAccounts and
@@ -268,10 +268,11 @@ each upgrade or sync.
   until they restart:
   `kubectl -n adx rollout restart deployment`, then the same for
   `statefulset`.
-- A key you provide, or a seshi token you replaced (the seshi-tokens job
-  makes only the ones that are missing): wait until the ExternalSecret shows
-  a sync after the change (`kubectl -n adx get externalsecret`), then restart
-  what reads it, `adx-api` and `adx-worker` for the seshi tokens.
+- A key you provide, or a session store token you replaced (the `seshi-tokens`
+  job makes only the ones that are missing): wait until the ExternalSecret
+  shows a sync after the change (`kubectl -n adx get externalsecret`), then
+  restart what reads it, `adx-api` and `adx-worker` for the session store's
+  tokens.
 
 ## Removing it
 

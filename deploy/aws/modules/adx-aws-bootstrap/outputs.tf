@@ -111,3 +111,8 @@ output "eks" {
     service_account_annotations = local.service_account_annotations
   } : null
 }
+
+output "support_window" {
+  description = "Until when adx-manager may read ADX's log groups, and which, or null when the window is closed."
+  value       = local.support_window_open ? { expires = var.support_window_expires, log_groups = local.support_window_log_groups } : null
+}

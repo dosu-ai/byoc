@@ -31,6 +31,9 @@ spec:
             {{- include "adx.databaseEnv" $ | nindent 12 }}
             {{- include "adx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "secret" $secret) | nindent 12 }}
             {{- include "adx.secretEnv" (dict "name" "ADX_LICENSE_KEY" "secret" $secret) | nindent 12 }}
+            {{- with $.Values.telemetryUrl }}
+            - { name: ADX_TELEMETRY_URL, value: {{ . | quote }} }
+            {{- end }}
             - name: ADX_FIRST_ADMIN_EMAIL
               value: {{ . | lower | quote }}
           resources:

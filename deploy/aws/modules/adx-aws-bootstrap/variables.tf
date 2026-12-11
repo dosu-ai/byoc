@@ -177,3 +177,25 @@ variable "bedrock_access" {
   type        = bool
   default     = false
 }
+
+variable "support_window_expires" {
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read ADX's CloudWatch log groups (support_window_log_groups) until then, and nothing else changes. Null keeps it closed. It closes by itself at that time; set it back to null and apply to close it early."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.support_window_expires == null || can(timecmp(var.support_window_expires, "2000-01-01T00:00:00Z"))
+    error_message = "support_window_expires must be an RFC 3339 timestamp, such as \"2026-12-12T17:00:00Z\"."
+  }
+}
+
+variable "support_window_log_groups" {
+  description = "The CloudWatch log groups adx-manager may read while the support window is open, by name (a trailing * matches a prefix). Null: ADX's own on ECS (/adx/* and its job runner's). On EKS, needed with support_window_expires: groups that hold only ADX's namespace's logs (Container Insights' /aws/containerinsights/CLUSTER/application holds every namespace's)."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.support_window_log_groups == null || try(length(var.support_window_log_groups) > 0 && alltrue([for g in var.support_window_log_groups : can(regex("^[A-Za-z0-9_./#-]+\\*?$", g))]), false)
+    error_message = "support_window_log_groups must name at least one log group: letters, digits and _ . / # -, with an optional trailing *."
+  }
+}

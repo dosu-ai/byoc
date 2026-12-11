@@ -87,3 +87,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "support_window_expires" {
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read ADX's CloudWatch log groups (support_window_log_groups) until then. Null keeps it closed; it closes by itself at that time. See adx-aws-bootstrap's support.tf."
+  type        = string
+  default     = null
+}
+
+variable "support_window_log_groups" {
+  description = "The CloudWatch log groups adx-manager may read while the support window is open. Needed with support_window_expires: groups that hold only ADX's namespace's logs, which your cluster ships to CloudWatch. Container Insights' /aws/containerinsights/CLUSTER/application holds every namespace's, so don't name it on a shared cluster."
+  type        = list(string)
+  default     = null
+}
