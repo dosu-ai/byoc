@@ -322,7 +322,7 @@ http://{{ .Values.name }}-auth.{{ .Release.Namespace }}.svc:9999
   "DBOS_POOL_MAX_OVERFLOW" "4"
   "SUPABASE_URL" $url
   "DOSU_API_URL" $url
-  "ARCHIL_LOCAL_DIR" "/data/archil"
+  "ADX_CHECKOUTS_DIR" "/data/checkouts"
   "PI_RUNNER_NODE" "node"
   "PI_RUNNER_ENTRYPOINT" "agent_runtime/pi_runner/dist/runner.js"
   "ADX_SESHI_CONFIG_DIR" "/data/seshi"

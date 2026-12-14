@@ -71,7 +71,7 @@ are the record of this deployment on your side.
 ## Rules
 
 - **Secrets never pass through you or a message.** The sign-in client's
-  secret and the LLM API keys go straight from your operator's clipboard
+  secret and any deployment-managed model keys go straight from your operator's clipboard
   into Secret Manager. Prepare the command; let your operator run it in
   their own terminal, where it prompts for the value (step 9). Don't echo a
   secret, write it to a file in a repository, or put it in a `*.tfvars`
@@ -501,17 +501,26 @@ can't finish the certificate until this answers.
 
 H3 says Dosu's platform stack has made the installation's secrets, empty, and
 that the license key is already in `dosu-license-key` (Dosu may add a version
-to that one secret, and read none). Three secrets only you can fill: your
-OpenAI and Anthropic keys, and the sign-in client's secret (step 5). Have your
-operator run this in their own terminal: it prompts for each value and keeps
-it out of shell history, your transcript and any file.
+to that one secret, and read none). Fill the sign-in client's secret from step 5 in Secret Manager.
+
+By default, leave model keys empty. An admin can connect models in the
+dashboard during onboarding or later in **Settings → Models**. Dosu encrypts
+keys saved there. Sessions are captured immediately and wait for model setup
+before analysis.
+
+If you prefer to supply keys through the deployment, tell Dosu before the
+app stack is applied. Agree on which keys to provide, uncomment the matching
+lines below and list only those variable names in `ADX_MODEL_KEYS` for the
+preflight. For both keys use `ADX_MODEL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"`.
+Keep all values out of messages, transcripts and configuration files. Have
+your operator run these prompts in their own terminal.
 
 ```bash
 put() { printf '%s: ' "$1"; read -rs v; echo
         printf %s "$v" | gcloud secrets versions add "$1" --project PROJECT_ID --data-file=- > /dev/null && echo "  set"
         unset v; }
-put dosu-openai-api-key
-put dosu-anthropic-api-key
+# put dosu-openai-api-key
+# put dosu-anthropic-api-key
 put dosu-google-client-secret    # Google Workspace; with any other provider, instead:
 # put dosu-oidc-client-secret
 ```
@@ -519,8 +528,7 @@ put dosu-google-client-secret    # Google Workspace; with any other provider, in
 With the installation's models on Vertex AI (`vertex_ai_access`), skip the two
 model keys: the API and the worker call the models as their own service
 accounts. Enable the models the installation uses (Claude, and OpenAI's
-partner models) in Model Garden first, which accepts their terms, and run the
-preflight's `secrets` mode below with
+partner models) in Model Garden first, which accepts their terms, and replace `ADX_MODEL_KEYS=""` in the command below with
 `ADX_MODEL_KEYS="" ADX_LLM_PROVIDER=vertex`. Each Claude model is enabled on
 its own (a form and Marketplace terms, in the console), and OpenAI's GPT-6
 models are not offered to every project: before choosing Vertex, check that
@@ -533,16 +541,16 @@ The other client's secret stays empty: nothing reads it. So does
 `dosu-openai-embedding-api-key`, unless Dosu asks for a separate embedding
 key.
 
-Then check them and the license key, and try the models the installation
-calls: with the keys, a lookup of each model at OpenAI and Anthropic (no
-tokens spent); on Vertex AI, one tiny request each, as you. A key goes from
+The preflight checks the required secrets and the license. With model keys
+provided ahead of time, it looks up each model at OpenAI and Anthropic
+without spending tokens. On Vertex AI it sends a small request per model. A key goes from
 Secret Manager straight into the request's headers and is never printed, and a
 model your key or project can't use fails here, not after the install. Pass
 `--skip-models` to check only that the secrets have values, reading none. The
 preflight prints your reply to H3:
 
 ```bash
-./gke-preflight.sh secrets --project PROJECT_ID --cluster CLUSTER_NAME --location LOCATION > h3-done.txt
+ADX_MODEL_KEYS="" ./gke-preflight.sh secrets --project PROJECT_ID --cluster CLUSTER_NAME --location LOCATION > h3-done.txt
 ```
 
 Give your operator `h3-done.txt` to send. In push mode Dosu installs the

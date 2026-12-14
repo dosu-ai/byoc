@@ -42,7 +42,7 @@ are the record of this deployment on your side.
 ## Rules
 
 - **Secrets never pass through you or a message.** The
-  sign-in client's secret and the LLM API keys go straight from your operator's
+  sign-in client's secret and any deployment-managed model keys go straight from your operator's
   clipboard into Secrets Manager. Prepare the command; let your operator run
   it in their own terminal, where it prompts for the value (step 7). Don't
   echo a secret, write it to a file in a repository, or put it in a
@@ -383,20 +383,27 @@ outputs: the template's README, beside it, has the configuration. In step
 
 ## 7. Fill the provided secrets
 
-Three secrets only you can fill: your OpenAI and Anthropic keys, and the
-sign-in client's secret (step 5), in `dosu-google-client-secret` for Google
-or `dosu-oidc-client-secret` for any other provider. The other of those two
-stays empty: nothing reads it. The fourth, the license key, Dosu writes
-itself after H5: its role may write that one secret, and read none. Have your operator run
-this in their own terminal: it prompts for each value and keeps it out of
-shell history, your transcript and any file.
+Fill the sign-in client's secret from step 5 in Secrets Manager. Dosu adds
+the license key after H5.
+
+By default, leave model keys empty. An admin can connect models in the
+dashboard during onboarding or later in **Settings → Models**. Dosu encrypts
+keys saved there. Sessions are captured immediately and wait for model setup
+before analysis.
+
+If you prefer to supply keys through the deployment, tell Dosu before the
+app stack is applied. Agree on which keys to provide, uncomment the matching
+lines below and list only those variable names in `ADX_MODEL_KEYS` for the
+preflight. For both keys use `ADX_MODEL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"`.
+Keep all values out of messages, transcripts and configuration files. Have
+your operator run these prompts in their own terminal.
 
 ```bash
 put() { printf '%s: ' "$1"; read -rs v; echo
         aws secretsmanager put-secret-value --secret-id "$1" --secret-string "$v" > /dev/null && echo "  set"
         unset v; }
-put dosu-openai-api-key
-put dosu-anthropic-api-key
+# put dosu-openai-api-key
+# put dosu-anthropic-api-key
 put dosu-google-client-secret    # or, for any other provider: put dosu-oidc-client-secret
 ```
 
@@ -406,7 +413,7 @@ empty unless Dosu asks for a separate embedding key.
 You can confirm each has a value without reading it:
 
 ```bash
-for s in dosu-openai-api-key dosu-anthropic-api-key dosu-google-client-secret; do   # or dosu-oidc-client-secret
+for s in dosu-google-client-secret; do   # or dosu-oidc-client-secret
   printf '%s ' $s; aws secretsmanager describe-secret --secret-id $s --query LastChangedDate --output text
 done
 ```
@@ -429,7 +436,7 @@ It also writes `dosu-bootstrap.json`, the bootstrap's outputs (ARNs and
 names only, no secret values), and prints H5:
 
 ```bash
-./eks-preflight.sh after --cluster CLUSTER_NAME --region REGION \
+ADX_MODEL_KEYS="" ./eks-preflight.sh after --cluster CLUSTER_NAME --region REGION \
   --bootstrap-dir $W/bootstrap > h5.txt
 ```
 

@@ -43,7 +43,7 @@ are the record of this deployment on your side.
 ## Rules
 
 - **Secrets never pass through you or a message.** The sign-in
-  client's secret and the LLM API keys go straight from your operator's
+  client's secret and any deployment-managed model keys go straight from your operator's
   clipboard into Secret Manager. Prepare the command; let your operator run
   it in their own terminal, where it prompts for the value (step 9). Don't
   echo a secret, write it to a file in a repository, or put it in a
@@ -408,18 +408,27 @@ can't finish the certificate until this answers.
 ## 9. Fill the provided secrets
 
 H3 says Dosu's platform stack is up, so the secrets exist, and that Dosu has
-put the license key in `dosu-license-key`. Three are only yours to fill: your
-OpenAI and Anthropic keys, and the sign-in client's secret (step 5). Have your
-operator run this in their own terminal: it prompts for each value and keeps
-it out of shell history, your transcript and any file.
+put the license key in `dosu-license-key`. Fill the sign-in client's secret from step 5 in Secret Manager.
+
+By default, leave model keys empty. An admin can connect models in the
+dashboard during onboarding or later in **Settings → Models**. Dosu encrypts
+keys saved there. Sessions are captured immediately and wait for model setup
+before analysis.
+
+If you prefer to supply keys through the deployment, tell Dosu before the
+app stack is applied. Agree on which keys to provide, uncomment the matching
+lines below and list only those variable names in `ADX_MODEL_KEYS` for the
+preflight. For both keys use `ADX_MODEL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"`.
+Keep all values out of messages, transcripts and configuration files. Have
+your operator run these prompts in their own terminal.
 
 ```bash
 P=PROJECT_ID
 put() { printf '%s: ' "$1"; read -rs v; echo
         printf '%s' "$v" | gcloud secrets versions add "$1" --project "$P" --data-file=- > /dev/null && echo "  set"
         unset v; }
-put dosu-openai-api-key
-put dosu-anthropic-api-key
+# put dosu-openai-api-key
+# put dosu-anthropic-api-key
 put dosu-google-client-secret    # Google Workspace; with any other provider, instead:
 # put dosu-oidc-client-secret
 ```
@@ -428,11 +437,11 @@ The other client's secret stays empty: nothing reads it. So does
 `dosu-openai-embedding-api-key`, unless Dosu asks for a separate embedding
 key.
 
-Then check every one has a value, the license key too, without reading any,
+Then check the required secrets, including the license, without reading any,
 and send the reply it prints:
 
 ```bash
-./cloudrun-preflight.sh secrets --project PROJECT_ID > h3-done.txt
+ADX_MODEL_KEYS="" ./cloudrun-preflight.sh secrets --project PROJECT_ID > h3-done.txt
 ```
 
 Dosu applies the app stack once it has this.
