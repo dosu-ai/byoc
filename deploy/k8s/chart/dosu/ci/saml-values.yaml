@@ -1,0 +1,18 @@
+# Sign-in through a SAML provider (AWS IAM Identity Center) instead of Google, on the kind
+# test's other values (kind-values.yaml), for the chart's lint and render.
+database:
+  host: postgres.adx-fixtures.svc
+  sslmode: disable
+  passwordMode: provided
+secrets:
+  provider: kubernetes
+oidc:
+  provider: saml
+  issuer: https://portal.sso.us-east-1.amazonaws.com/saml/metadata/abc
+  name: Example SSO
+seshi:
+  storeUrl: s3://adx/seshi
+  region: us-east-1
+  endpoint: http://s3.adx-fixtures.svc:9000
+  staticKeys:
+    enabled: true

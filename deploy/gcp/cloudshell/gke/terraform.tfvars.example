@@ -27,7 +27,7 @@ binauthz_policy = false
 # Your own CMEK key for the installation's data, or create_kms_key = true for one here.
 # kms_key_id = "projects/…/locations/…/keyRings/…/cryptoKeys/…"
 
-# namespace = "adx"
+# namespace = "dosu"
 # labels    = { team = "platform" }
 
 # A support window: Dosu may read the installation's workloads' logs until this time, at most
@@ -37,3 +37,4 @@ binauthz_policy = false
 # support_window_expires = "2026-12-12T17:00:00Z"
 # Only if your _Default log bucket is regional (gcloud logging buckets list):
 # support_window_log_location = "europe-west1"
+# name = "adx"  # only for an installation made before the rename to dosu

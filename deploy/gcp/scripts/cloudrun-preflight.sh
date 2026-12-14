@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
-# Checks a GCP project for ADX on Cloud Run, and writes the customer's
+# Checks a GCP project for Dosu on Cloud Run, and writes the customer's
 # handoffs to Dosu.
 #
 #   cloudrun-preflight.sh before --project ID --region REGION --domain ADX_DOMAIN [options]
 #     Before the bootstrap: checks the project, your access and the
 #     organization's policies, and prints H2, the environment report.
 #   cloudrun-preflight.sh after --project ID --bootstrap-dir DIR
-#     After the bootstrap: checks what it made, writes adx-bootstrap.json and
+#     After the bootstrap: checks what it made, writes dosu-bootstrap.json and
 #     prints H5.
 #   cloudrun-preflight.sh secrets --project ID
 #     After Dosu's H3: checks the license key and the secrets you fill have a
-#     value, without reading them, and prints your reply.
+#     value, without reading them, and prints your reply. --name NAME if you
+#     set the bootstrap's name (default dosu): the secrets' names start with it.
 #
 # Run it as the project's Owner, with gcloud signed in (Cloud Shell is). It
 # changes nothing. Checks go to stderr; the handoff message to stdout:
 #
-#   ./cloudrun-preflight.sh before --project acme-adx --region us-central1 \
-#     --domain adx.example.com > h2.txt
+#   ./cloudrun-preflight.sh before --project acme-dosu --region us-central1 \
+#     --domain dosu.example.com > h2.txt
 #
+# ADX_SIGN_IN=saml: people sign in through a SAML provider (oidc.provider
+# "saml"), which has no client, so the Google and OpenID Connect clients'
+# empty secrets are not failures.
 # ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
 # api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
 # AI set it empty, and the others' empty secrets are not failures.
@@ -31,17 +35,17 @@ unused_model_key() {
   [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
 }
 
-# The variable a secret ID holds: adx-openai-api-key is OPENAI_API_KEY.
-secret_env() { local e=${1#adx-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
+# The variable a secret ID holds: dosu-openai-api-key is OPENAI_API_KEY.
+secret_env() { local e=${1#"$install_name"-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after || $mode == secrets ]] || usage 1
 shift
 
 project="" region="" domain="" dns="delegate" alerts="" workspace="" first_admin=""
-image="dosu" shared_vpc="" kms="none" dosu_customer_id="" bootstrap_dir=""
+image="dosu" shared_vpc="" kms="none" dosu_customer_id="" bootstrap_dir="" install_name="dosu"
 while (($#)); do
   [[ $1 == -h || $1 == --help ]] || (($# >= 2)) || { echo "$1 needs a value" >&2; usage 1; }
   case $1 in
@@ -57,6 +61,7 @@ while (($#)); do
     --kms) kms=$2 ;;                      # none | create | projects/…/cryptoKeys/K
     --dosu-customer-id) dosu_customer_id=$2 ;;
     --bootstrap-dir) bootstrap_dir=$2 ;;
+    --name) install_name=$2 ;;
     -h | --help) usage ;;
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
@@ -99,33 +104,33 @@ effective() {
 
 secrets() {
   echo "Checking the secrets in $project" >&2
-  local s versions set_list="" client=""
-  for s in adx-license-key adx-openai-api-key adx-anthropic-api-key adx-openrouter-api-key adx-azure-ai-foundry-api-key adx-google-client-secret adx-oidc-client-secret; do
+  local s versions set_list="" client="" n=$install_name
+  for s in "$n"-{license-key,openai-api-key,anthropic-api-key,openrouter-api-key,azure-ai-foundry-api-key,google-client-secret,oidc-client-secret}; do
     case $s in
-      adx-openrouter-api-key | adx-azure-ai-foundry-api-key) unused_model_key "$(secret_env "$s")" && continue ;;
+      "$n"-openrouter-api-key | "$n"-azure-ai-foundry-api-key) unused_model_key "$(secret_env "$s")" && continue ;;
       *-api-key) if unused_model_key "$(secret_env "$s")"; then ok "$s not read (ADX_MODEL_KEYS)"; continue; fi ;;
     esac
     if ! gcloud secrets describe "$s" --project "$project" > /dev/null 2>&1; then
-      # A platform applied before ADX knew other identity providers has none.
-      [[ $s == adx-oidc-client-secret ]] && continue
+      # A platform applied before Dosu knew other identity providers has none.
+      [[ $s == "$n"-oidc-client-secret ]] && continue
       fail "$s doesn't exist yet: Dosu's platform stack makes it (H3)"
       continue
     fi
     versions=$(gcloud secrets versions list "$s" --project "$project" --filter=state=ENABLED --format='value(createTime)' --limit=1 --sort-by=~createTime 2> /dev/null || true)
     if [[ -z $versions ]]; then
       case $s in
-        adx-license-key) fail "$s has no value: Dosu writes it (H3)" ;;
+        "$n"-license-key) fail "$s has no value: Dosu writes it (H3)" ;;
         # People sign in through one identity provider: the other client's
         # secret stays empty.
-        adx-google-client-secret | adx-oidc-client-secret) ;;
+        "$n"-google-client-secret | "$n"-oidc-client-secret) ;;
         *) fail "$s has no value: fill it (your guide's step 9)" ;;
       esac
     else
       ok "$s set $versions"; set_list+="$s $versions; "
-      [[ $s != adx-google-client-secret && $s != adx-oidc-client-secret ]] || client=$s
+      [[ $s != "$n"-google-client-secret && $s != "$n"-oidc-client-secret ]] || client=$s
     fi
   done
-  [[ -n $client ]] || fail "adx-google-client-secret and adx-oidc-client-secret have no value: fill the one for your identity provider (your guide's step 9)"
+  [[ -n $client || ${ADX_SIGN_IN-} == saml ]] || fail "$n-google-client-secret and $n-oidc-client-secret have no value: fill the one for your identity provider (your guide's step 9), or with a SAML provider run this with ADX_SIGN_IN=saml"
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << EOF
 H3 done: the secrets have values
@@ -142,8 +147,8 @@ after() {
   local tf out
   tf=$(command -v tofu || command -v terraform) || { echo "tofu or terraform is required" >&2; exit 1; }
   out=$("$tf" -chdir="$bootstrap_dir" output -json bootstrap) || { echo "no bootstrap output in $bootstrap_dir" >&2; exit 1; }
-  printf '%s\n' "$out" > adx-bootstrap.json
-  ok "wrote adx-bootstrap.json (names and emails only)"
+  printf '%s\n' "$out" > dosu-bootstrap.json
+  ok "wrote dosu-bootstrap.json (names and emails only)"
 
   local manager state invoker disabled holders
   manager=$(jq -r .manager_service_account <<< "$out")
@@ -159,7 +164,7 @@ after() {
   esac
   holders=$(gcloud iam service-accounts get-iam-policy "$manager" --project "$project" --format=json 2> /dev/null \
     | jq -r '[.bindings[]? | select(.role == "roles/iam.serviceAccountTokenCreator") | .members[]] | join(", ")' || true)
-  if [[ -n $holders ]]; then ok "Dosu may act as adx-manager: $holders"; else fail "nobody may act as adx-manager: is dosu_access false?"; fi
+  if [[ -n $holders ]]; then ok "Dosu may act as ${manager%%@*}: $holders"; else fail "nobody may act as ${manager%%@*}: is dosu_access false?"; fi
 
   if gcloud storage buckets describe "gs://$state" > /dev/null 2>&1; then ok "state bucket $state"; else fail "no state bucket $state"; fi
 
@@ -179,7 +184,7 @@ after() {
   cat << EOF
 H5: bootstrap done
 
-Attached: adx-bootstrap.json
+Attached: dosu-bootstrap.json
 Project: $project ($number)
 manager_service_account: $manager
 state_bucket: $state
@@ -197,7 +202,7 @@ esac
 
 [[ -n $region ]] || { echo "--region is required" >&2; exit 1; }
 [[ -n $domain ]] || { echo "--domain is required" >&2; exit 1; }
-echo "Checking $project ($number) in $region for ADX on Cloud Run, as $caller" >&2
+echo "Checking $project ($number) in $region for Dosu on Cloud Run, as $caller" >&2
 
 parent=$(jq -r '.parent // {} | "\(.type // "none")/\(.id // "")"' <<< "$describe")
 if [[ $parent == organization/* ]]; then ok "in $parent"; else warn "parent $parent: org policies below are read from the project"; fi
@@ -209,7 +214,7 @@ case $billing in
   *) warn "couldn't read billing (needs billing.resourceAssociations.list): check it's enabled" ;;
 esac
 
-# What applying adx-gcp-bootstrap takes beyond Owner's usual permissions.
+# What applying dosu-gcp-bootstrap takes beyond Owner's usual permissions.
 need=(resourcemanager.projects.setIamPolicy iam.roles.create iam.serviceAccounts.create
   serviceusage.services.enable storage.buckets.create binaryauthorization.policy.update
   orgpolicy.policies.create)
@@ -235,7 +240,7 @@ elif [[ -n $dosu_customer_id && ",$drs_values," == *",$dosu_customer_id,"* ]]; t
   ok "domain restricted sharing allows Dosu's customer ID $dosu_customer_id"
   drs_state="enforced, allows Dosu"
 else
-  fail "domain restricted sharing (iam.allowedPolicyMemberDomains) allows only $drs_values: allow Dosu's customer ID${dosu_customer_id:+ $dosu_customer_id} (H1) for $project, or the bootstrap can't let Dosu act as adx-manager"
+  fail "domain restricted sharing (iam.allowedPolicyMemberDomains) allows only $drs_values: allow Dosu's customer ID${dosu_customer_id:+ $dosu_customer_id} (H1) for $project, or the bootstrap can't let Dosu act as $install_name-manager"
   drs_state="enforced, Dosu not allowed"
 fi
 
@@ -270,7 +275,7 @@ for constraint in sql.restrictPublicIp compute.vmExternalIpAccess; do
   if [[ $(jq -r '.booleanPolicy.enforced // false' <<< "$policy") == true || $(jq -r '.listPolicy.allValues // ""' <<< "$policy") == DENY ]]; then
     ok "$constraint enforced"
   else
-    warn "$constraint not enforced: keep it on so adx-manager can't give the database or a VM a public address"
+    warn "$constraint not enforced: keep it on so $install_name-manager can't give the database or a VM a public address"
   fi
 done
 
@@ -285,17 +290,17 @@ if grep -qx run.googleapis.com <<< "$enabled"; then
   others=$( {
     gcloud run services list --project "$project" --format='value(metadata.name)' 2> /dev/null
     gcloud run jobs list --project "$project" --format='value(metadata.name)' 2> /dev/null
-  } | grep -v '^adx-' | paste -sd, - || true)
+  } | grep -v "^$install_name-" | paste -sd, - || true)
 fi
 grep -qx container.googleapis.com <<< "$enabled" \
   && [[ -n $(gcloud container clusters list --project "$project" --format='value(name)' 2> /dev/null) ]] && others+="${others:+,}GKE clusters"
 if [[ -z $others ]]; then
   ok "nothing else runs in $project"
 else
-  warn "$project also runs $others: the bootstrap's Binary Authorization policy would block their images. Use a project dedicated to ADX"
+  warn "$project also runs $others: the bootstrap's Binary Authorization policy would block their images. Use a project dedicated to Dosu"
 fi
 
-# The network ADX runs in: its own (Dosu's platform stack makes it, with
+# The network the installation runs in: its own (Dosu's platform stack makes it, with
 # Cloud NAT), or a Shared VPC subnet.
 network="its own VPC, with Cloud NAT (Dosu makes it)"
 if [[ -n $shared_vpc ]]; then
@@ -307,7 +312,7 @@ if [[ -n $shared_vpc ]]; then
     [[ $sregion == "$region" ]] || fail "the subnet is in $sregion, not $region"
     if [[ $(jq -r '.privateIpGoogleAccess // false' <<< "$subnet") == true ]]; then ok "subnet $sname has Private Google Access"; else fail "subnet $sname needs Private Google Access: gcloud compute networks subnets update $sname --region $sregion --project $host --enable-private-ip-google-access"; fi
     nats=$(gcloud compute routers list --project "$host" --regions "$sregion" --format=json 2> /dev/null | jq '[.[] | .nats // [] | .[]] | length' || echo 0)
-    if ((${nats:-0} > 0)); then ok "Cloud NAT in $host/$sregion"; else warn "no Cloud NAT in $host/$sregion: ADX needs outbound HTTPS (below)"; fi
+    if ((${nats:-0} > 0)); then ok "Cloud NAT in $host/$sregion"; else warn "no Cloud NAT in $host/$sregion: Dosu needs outbound HTTPS (below)"; fi
   fi
   network="Shared VPC subnet projects/$host/regions/$sregion/subnetworks/$sname, cidr $(jq -r '.ipCidrRange // "?"' <<< "$subnet")"
 fi
@@ -353,13 +358,13 @@ check_vpc_sc() {
 
 case $image in
   dosu)
-    ok "images straight from Dosu's registry: Dosu grants service-$number@serverless-robot-prod.iam.gserviceaccount.com and adx-manager read access after the bootstrap"
+    ok "images straight from Dosu's registry: Dosu grants service-$number@serverless-robot-prod.iam.gserviceaccount.com and $install_name-manager read access after the bootstrap"
     check_vpc_sc
     ;;
   projects/*/locations/*/repositories/*)
     if gcloud artifacts repositories describe "$(basename "$image")" --project "$(cut -d/ -f2 <<< "$image")" \
       --location "$(cut -d/ -f4 <<< "$image")" > /dev/null 2>&1; then
-      ok "image mirror $image (adx-manager needs roles/artifactregistry.reader on it, if it's in another project)"
+      ok "image mirror $image ($install_name-manager needs roles/artifactregistry.reader on it, if it's in another project)"
     else
       fail "can't read the repository $image"
     fi
@@ -371,9 +376,9 @@ case $dns in
   delegate) ;;
   dosu)
     if [[ $domain == *.cloud.dosu.dev ]]; then
-      ok "ADX's domain $domain is Dosu's: Dosu makes its zone here and delegates to it"
+      ok "The installation's domain $domain is Dosu's: Dosu makes its zone here and delegates to it"
     else
-      fail "with --dns dosu, ADX's domain must be the one Dosu offered in H1, under cloud.dosu.dev, not $domain"
+      fail "with --dns dosu, the installation's domain must be the one Dosu offered in H1, under cloud.dosu.dev, not $domain"
     fi
     ;;
   zone:*)
@@ -382,7 +387,7 @@ case $dns in
     zname=$(gcloud dns managed-zones describe "$zone" --project "$zproject" --format='value(dnsName)' 2> /dev/null || true)
     if [[ -n $zname && ( "$domain." == "$zname" || "$domain." == *".$zname" ) ]]; then
       ok "zone $zone ($zname) holds $domain"
-      [[ $zproject == "$project" ]] || warn "the zone is in $zproject: grant adx-manager roles/dns.admin on it after the bootstrap"
+      [[ $zproject == "$project" ]] || warn "the zone is in $zproject: grant $install_name-manager roles/dns.admin on it after the bootstrap"
     else
       fail "zone $zone in $zproject doesn't hold $domain"
     fi
@@ -404,7 +409,7 @@ fi
 ((failed == 0)) || echo "Fix the failures above, then run this again." >&2
 
 cat << EOF
-H2: environment report for ADX on Cloud Run
+H2: environment report for Dosu on Cloud Run
 
 GCP project ID: $project
 Project number: $number
@@ -418,7 +423,7 @@ requireInvokerIam: $invoker_iam
 Network: $network
 CMEK: $kms
 Other workloads in the project: ${others:-none}
-ADX's domain: $domain
+Domain: $domain
 DNS plan: $dns
 Google Workspace domain(s): ${workspace:-?}
 Alert emails: ${alerts:-?}

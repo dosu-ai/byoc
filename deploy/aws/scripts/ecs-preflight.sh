@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks an AWS account for ADX on ECS, and writes the customer's handoff to
+# Checks an AWS account for Dosu on ECS, and writes the customer's handoff to
 # Dosu.
 #
 #   ecs-preflight.sh before --domain ADX_DOMAIN [options]
@@ -7,15 +7,20 @@
 #     DNS, and prints H2, the environment report, ready to send.
 #   ecs-preflight.sh after --bootstrap-dir DIR
 #     After the bootstrap: checks the secrets you fill have values, writes
-#     adx-bootstrap.json, and prints H5. --bootstrap-stack STACK instead of
+#     dosu-bootstrap.json, and prints H5. --bootstrap-stack STACK instead of
 #     --bootstrap-dir if you deployed it as the CloudFormation stack STACK.
+#   --name NAME: the bootstrap's name, which the names checked for start with:
+#     dosu unless you set the bootstrap's name.
 #
-# Run it as the account's admin (not the root user), in the region ADX will
+# Run it as the account's admin (not the root user), in the region Dosu will
 # run in. It only reads: it changes nothing. Checks go to stderr; the
 # handoff message to stdout:
 #
-#   ./ecs-preflight.sh before --region us-west-2 --domain adx.example.com > h2.txt
+#   ./ecs-preflight.sh before --region us-west-2 --domain dosu.example.com > h2.txt
 #
+# ADX_SIGN_IN=saml: people sign in through a SAML provider (oidc.provider
+# "saml"), which has no client, so the Google and OpenID Connect clients'
+# empty secrets are not failures.
 # ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
 # api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
 # AI set it empty, and the others' empty secrets are not failures.
@@ -29,14 +34,14 @@ unused_model_key() {
   [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
 }
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after ]] || usage 1
 shift
 
 domain="" dns="delegate" alerts="" workspace="" image="ghcr.io" first_admin=""
-ingress="external" vpc="" subnets="" bootstrap_dir="" bootstrap_stack=""
+ingress="external" vpc="" subnets="" bootstrap_dir="" bootstrap_stack="" install_name="dosu"
 region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
 while (($#)); do
   case $1 in -h | --help) usage ;; esac
@@ -54,6 +59,7 @@ while (($#)); do
     --image-source) image=$2 ;;
     --bootstrap-dir) bootstrap_dir=$2 ;;
     --bootstrap-stack) bootstrap_stack=$2 ;;
+    --name) install_name=$2 ;;
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
   shift 2
@@ -96,8 +102,8 @@ after() {
   else
     fail "the bootstrap is in $(jq -r .account_id <<< "$out")/$(jq -r .region <<< "$out"), but you're checking $account/$region"
   fi
-  printf '%s\n' "$out" > adx-bootstrap.json
-  ok "wrote adx-bootstrap.json (ARNs and names only)"
+  printf '%s\n' "$out" > dosu-bootstrap.json
+  ok "wrote dosu-bootstrap.json (ARNs and names only)"
 
   local name secret set_list="" sign_in=""
   for name in $(jq -r '.provided_secrets | keys[]' <<< "$out"); do
@@ -124,7 +130,7 @@ after() {
       case $name in GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) sign_in=$secret ;; esac
     fi
   done
-  [[ -n $sign_in ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through"
+  [[ -n $sign_in || ${ADX_SIGN_IN-} == saml ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through (with a SAML provider, run this with ADX_SIGN_IN=saml)"
 
   local role
   role=$(jq -r .manager_role_arn <<< "$out")
@@ -140,14 +146,14 @@ after() {
   if [[ $bpa == True ]]; then
     ok "account-wide S3 Block Public Access is on"
   else
-    warn "account-wide S3 Block Public Access is off: ADX's buckets block public access each, but nothing stops another bucket here going public. aws s3control put-public-access-block --account-id $account --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+    warn "account-wide S3 Block Public Access is off: the installation's buckets block public access each, but nothing stops another bucket here going public. aws s3control put-public-access-block --account-id $account --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
   fi
 
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << EOF
 H5: bootstrap done
 
-Attached: adx-bootstrap.json
+Attached: dosu-bootstrap.json
 manager_role_arn: $role
 state_bucket: $(jq -r .state_bucket <<< "$out")
 KMS key: $(jq -r '.kms_key_arn // "AWS managed keys"' <<< "$out")
@@ -161,7 +167,7 @@ if [[ $mode == after ]]; then
 fi
 
 [[ -n $domain ]] || { echo "--domain is required" >&2; exit 1; }
-echo "Checking $account/$region for ADX on ECS" >&2
+echo "Checking $account/$region for Dosu on ECS" >&2
 
 # --- Who's running it, and the account ------------------------------------
 
@@ -172,10 +178,10 @@ else
 fi
 
 org=$(aws organizations describe-organization --query Organization.Id --output text 2> /dev/null || true)
-if [[ -n $org && $org != None ]]; then ok "in AWS Organization $org"; else warn "not in an AWS Organization (or can't tell): a member account of yours, dedicated to ADX, is best"; org="none"; fi
+if [[ -n $org && $org != None ]]; then ok "in AWS Organization $org"; else warn "not in an AWS Organization (or can't tell): a member account of yours, dedicated to Dosu, is best"; org="none"; fi
 
-# adx-manager's EC2, ECS and RDS permissions cover the account wherever AWS
-# can't scope them by name, so ADX should have the account to itself.
+# The manager role's EC2, ECS and RDS permissions cover the account wherever AWS
+# can't scope them by name, so Dosu should have the account to itself.
 others=()
 # shellcheck disable=SC2016 # backticks are JMESPath literals
 n=$(aws ec2 describe-vpcs --filters Name=is-default,Values=false --query "length(Vpcs[?VpcId!=\`${vpc:-none}\`])" --output text)
@@ -189,11 +195,11 @@ n=$(aws ecs list-clusters --query 'length(clusterArns)' --output text)
 n=$(aws lambda list-functions --query 'length(Functions)' --output text)
 ((n == 0)) || others+=("$n Lambda function(s)")
 if ((${#others[@]} == 0)); then
-  ok "the account is empty in $region: dedicated to ADX"
+  ok "the account is empty in $region: dedicated to Dosu"
   dedicated=yes
 else
   joined=$(printf '%s, ' "${others[@]}"); joined=${joined%, }
-  warn "the account isn't empty in $region ($joined): adx-manager may change EC2, ECS and RDS resources account-wide, so use an account dedicated to ADX"
+  warn "the account isn't empty in $region ($joined): $install_name-manager may change EC2, ECS and RDS resources account-wide, so use an account dedicated to Dosu"
   dedicated="no: $joined"
 fi
 
@@ -201,29 +207,29 @@ fi
 
 clashes=0
 clash() { fail "$1 exists already: $2"; clashes=1; }
-aws iam get-role --role-name adx-manager > /dev/null 2>&1 && clash "the IAM role adx-manager" "a bootstrap was applied here before; apply that configuration again instead, or remove it"
-existing=$(aws secretsmanager list-secrets --include-planned-deletion --filters Key=name,Values=adx- \
+aws iam get-role --role-name "$install_name-manager" > /dev/null 2>&1 && clash "the IAM role $install_name-manager" "a bootstrap was applied here before; apply that configuration again instead, or remove it"
+existing=$(aws secretsmanager list-secrets --include-planned-deletion --filters Key=name,Values="$install_name-" \
   --query 'SecretList[].[Name, DeletedDate]' --output text 2> /dev/null || true)
 if [[ -n $existing ]]; then
   deleted=$(awk '$2 != "None" {print $1}' <<< "$existing" | paste -sd, -)
   live=$(awk '$2 == "None" {print $1}' <<< "$existing" | paste -sd, -)
-  [[ -z $live ]] || { fail "secrets named adx-* exist already ($live): remove them, or apply the bootstrap that made them"; clashes=1; }
+  [[ -z $live ]] || { fail "secrets named $install_name-* exist already ($live): remove them, or apply the bootstrap that made them"; clashes=1; }
   [[ -z $deleted ]] || clashes=1
-  [[ -z $deleted ]] || fail "secrets named adx-* are scheduled for deletion ($deleted): the bootstrap can't create them until they go. Restore them (aws secretsmanager restore-secret --secret-id NAME) and import them, or delete them now (aws secretsmanager delete-secret --secret-id NAME --force-delete-without-recovery)"
+  [[ -z $deleted ]] || fail "secrets named $install_name-* are scheduled for deletion ($deleted): the bootstrap can't create them until they go. Restore them (aws secretsmanager restore-secret --secret-id NAME) and import them, or delete them now (aws secretsmanager delete-secret --secret-id NAME --force-delete-without-recovery)"
 fi
-bucket="adx-tofu-state-$account-$region"
+bucket="$install_name-tofu-state-$account-$region"
 aws s3api head-bucket --bucket "$bucket" > /dev/null 2>&1 && clash "the bucket $bucket" "an earlier bootstrap's state bucket"
-aws kms describe-key --key-id alias/adx > /dev/null 2>&1 && warn "the KMS alias alias/adx exists already: with create_kms_key the bootstrap can't make it; use kms_key_arn instead"
+aws kms describe-key --key-id "alias/$install_name" > /dev/null 2>&1 && warn "the KMS alias alias/$install_name exists already: with create_kms_key the bootstrap can't make it; use kms_key_arn instead"
 # shellcheck disable=SC2016 # backticks are JMESPath literals
-aws ecs describe-clusters --clusters adx --query 'clusters[?status==`ACTIVE`].clusterName' --output text 2> /dev/null | grep -q adx && clash "the ECS cluster adx" "ADX's app stack makes it"
-aws rds describe-db-instances --db-instance-identifier adx-postgres > /dev/null 2>&1 && clash "the RDS instance adx-postgres" "ADX's platform stack makes it"
-((clashes)) || ok "nothing named adx yet (role, secrets, bucket, cluster, database)"
+aws ecs describe-clusters --clusters "$install_name" --query 'clusters[?status==`ACTIVE`].clusterName' --output text 2> /dev/null | grep -qx "$install_name" && clash "the ECS cluster $install_name" "The installation's app stack makes it"
+aws rds describe-db-instances --db-instance-identifier "$install_name-postgres" > /dev/null 2>&1 && clash "the RDS instance $install_name-postgres" "The installation's platform stack makes it"
+((clashes)) || ok "nothing named $install_name yet (role, secrets, bucket, cluster, database)"
 
 # --- Quotas ----------------------------------------------------------------
 
 quota() { aws service-quotas get-service-quota --service-code "$1" --quota-code "$2" --query Quota.Value --output text 2> /dev/null | cut -d. -f1 || true; }
 
-# ADX's tasks at their default sizes take about 10 vCPU; an upgrade starts
+# The installation's tasks at their default sizes take about 10 vCPU; an upgrade starts
 # new tasks before stopping old ones, and the dashboard, auth and seshi
 # scale out under load. Fargate's default quota in a new account is lower.
 fargate=$(quota fargate L-3032A538)
@@ -231,7 +237,7 @@ if [[ -z $fargate ]]; then
   warn "couldn't read the Fargate On-Demand vCPU quota (service-quotas:GetServiceQuota)"
   fargate="?"
 elif ((fargate < 12)); then
-  fail "Fargate On-Demand vCPU quota is $fargate: ADX needs 12 at least, 20 with room to scale. aws service-quotas request-service-quota-increase --service-code fargate --quota-code L-3032A538 --desired-value 20"
+  fail "Fargate On-Demand vCPU quota is $fargate: Dosu needs 12 at least, 20 with room to scale. aws service-quotas request-service-quota-increase --service-code fargate --quota-code L-3032A538 --desired-value 20"
 elif ((fargate < 20)); then
   warn "Fargate On-Demand vCPU quota is $fargate: enough to run, not to scale out (20 recommended)"
 else
@@ -259,19 +265,19 @@ default_route() {
 
 vpc_cidr=""
 if [[ -z $vpc ]]; then
-  # ADX makes its own VPC, with one NAT gateway and its Elastic IP.
+  # Dosu makes its own VPC, with one NAT gateway and its Elastic IP.
   vpcs=$(aws ec2 describe-vpcs --query 'length(Vpcs)' --output text)
   vpc_quota=$(quota vpc L-F678F1CE)
-  if [[ -n $vpc_quota ]] && ((vpcs >= vpc_quota)); then fail "$vpcs VPCs of a quota of $vpc_quota: ADX makes one more"; else ok "room for ADX's VPC ($vpcs of ${vpc_quota:-?})"; fi
+  if [[ -n $vpc_quota ]] && ((vpcs >= vpc_quota)); then fail "$vpcs VPCs of a quota of $vpc_quota: Dosu makes one more"; else ok "room for the installation's VPC ($vpcs of ${vpc_quota:-?})"; fi
   eips=$(aws ec2 describe-addresses --query 'length(Addresses)' --output text)
   eip_quota=$(quota ec2 L-0263D0A3)
-  if [[ -n $eip_quota ]] && ((eips >= eip_quota)); then fail "$eips Elastic IPs of a quota of $eip_quota: ADX's NAT gateway needs one"; else ok "room for the NAT gateway's Elastic IP ($eips of ${eip_quota:-?})"; fi
+  if [[ -n $eip_quota ]] && ((eips >= eip_quota)); then fail "$eips Elastic IPs of a quota of $eip_quota: the installation's NAT gateway needs one"; else ok "room for the NAT gateway's Elastic IP ($eips of ${eip_quota:-?})"; fi
   overlap=$(aws ec2 describe-vpcs --query 'Vpcs[].CidrBlock' --output text | tr '\t' '\n' | grep -c '^10\.30\.' || true)
-  ((overlap == 0)) || warn "a VPC here already uses 10.30.0.0/16, ADX's default: tell Dosu if you'll peer them (platform.vpc_cidr)"
-  network="ADX's own VPC (10.30.0.0/16), NAT in one zone"
+  ((overlap == 0)) || warn "a VPC here already uses 10.30.0.0/16, the installation's default: tell Dosu if you'll peer them (platform.vpc_cidr)"
+  network="Its own VPC (10.30.0.0/16), NAT in one zone"
   vpc_cidr="10.30.0.0/16"
 else
-  # Your VPC (a landing zone): ADX's tasks and RDS go in two private subnets
+  # Your VPC (a landing zone): the installation's tasks and RDS go in two private subnets
   # with a way out through your NAT or firewall.
   vpc_cidr=$(aws ec2 describe-vpcs --vpc-ids "$vpc" --query 'Vpcs[0].CidrBlock' --output text 2> /dev/null || true)
   if [[ -z $vpc_cidr || $vpc_cidr == None ]]; then
@@ -295,7 +301,7 @@ else
     else
       fail "need two private subnets of $vpc in different zones: pass --private-subnets subnet-…,subnet-…"
     fi
-    warn "your network gives ADX its way out: allow the hosts listed in the guide (telemetry.dosu.dev, the LLM APIs, the identity provider people sign in through, the image registry, AWS's APIs)"
+    warn "your network gives Dosu its way out: allow the hosts listed in the guide (telemetry.dosu.dev, the LLM APIs, the identity provider people sign in through, the image registry, AWS's APIs)"
   fi
   network="$vpc ($vpc_cidr), private subnets ${subnets:-?}"
 fi
@@ -304,7 +310,7 @@ fi
 
 case $dns in
   zone:* | delegate) ;;
-  dosu) ok "ADX's domain $domain is Dosu's: Dosu makes its zone here and delegates to it" ;;
+  dosu) ok "The installation's domain $domain is Dosu's: Dosu makes its zone here and delegates to it" ;;
   *) fail "--dns must be zone:ZONE_ID, delegate or dosu, not $dns" ;;
 esac
 if [[ $dns == zone:* ]]; then
@@ -313,7 +319,7 @@ if [[ $dns == zone:* ]]; then
   if [[ -n $zname && ("$domain." == "$zname" || "$domain." == *".$zname") ]]; then ok "zone $zone ($zname) holds $domain"; else fail "zone $zone doesn't hold $domain"; fi
 fi
 if [[ $ingress == internal && $dns != zone:* ]]; then
-  warn "with ingress internal, ADX's name must resolve where your people are: usually a private zone of yours (--dns zone:…)"
+  warn "with ingress internal, the installation's name must resolve where your people are: usually a private zone of yours (--dns zone:…)"
 fi
 
 # --- The image, the account's S3 setting, the first admin -----------------
@@ -347,16 +353,16 @@ fi
 ((failed == 0)) || echo "Fix the failures above, then run this again." >&2
 
 cat << EOF
-H2: environment report for ADX on ECS
+H2: environment report for Dosu on ECS
 
 AWS account ID: $account
 Region: $region
 AWS Organization: $org
-Dedicated to ADX: $dedicated
+Dedicated to Dosu: $dedicated
 Fargate On-Demand vCPU quota: $fargate
 Ingress: $ingress
 Network: $network
-ADX's domain: $domain
+Domain: $domain
 DNS plan: $dns
 Google Workspace domain(s): ${workspace:-?}
 Alert emails: ${alerts:-?}

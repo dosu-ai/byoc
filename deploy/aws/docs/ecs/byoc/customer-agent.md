@@ -48,7 +48,7 @@ are the record of this deployment on your side.
   echo a secret, write it to a file in a repository, or put it in a
   `*.tfvars` file or a message to Dosu.
 - **Never give Dosu credentials.** Dosu reaches the account only by assuming
-  `adx-manager` with the external ID. If Dosu seems to need more
+  `dosu-manager` with the external ID. If Dosu seems to need more
   access, that's a bug in the procedure: tell your operator and stop.
 - **Don't apply the platform or app stacks.** Those are Dosu's.
 - **Pin one release.** Use H1's release tag in every module `ref` below.
@@ -60,7 +60,7 @@ are the record of this deployment on your side.
 - **An AWS account dedicated to the installation**, ideally a new member
   account in your AWS Organization, with nothing else in it. Where AWS can't
   scope a permission to the installation's resources by name (most of EC2, ECS
-  and RDS), `adx-manager`'s cover the account.
+  and RDS), `dosu-manager`'s cover the account.
 - An IAM identity with admin on that account (not the root user).
 - OpenTofu 1.10 or later (or Terraform 1.11), the AWS CLI v2, `jq`,
   `cosign` 3.x, `oras`, `dig`, `curl`.
@@ -147,8 +147,8 @@ operator to send to Dosu. It holds IDs only.
 | Requirement | Why |
 | --- | --- |
 | Not signed in as the root user | Root can't assume roles, and shouldn't apply changes. |
-| An account dedicated to the installation (a warning) | `adx-manager` may change EC2, ECS and RDS resources account-wide, where AWS can't scope by name. |
-| Nothing named `adx` yet: the `adx-manager` role, `adx-*` secrets (live or scheduled for deletion), the state bucket, the ECS cluster, the RDS instance | The bootstrap and Dosu's stacks create them. A secret scheduled for deletion blocks a new one of the same name for up to 30 days. |
+| An account dedicated to the installation (a warning) | `dosu-manager` may change EC2, ECS and RDS resources account-wide, where AWS can't scope by name. |
+| Nothing named `dosu` yet: the `dosu-manager` role, `dosu-*` secrets (live or scheduled for deletion), the state bucket, the ECS cluster, the RDS instance | The bootstrap and Dosu's stacks create them. A secret scheduled for deletion blocks a new one of the same name for up to 30 days. |
 | Fargate On-Demand vCPU quota of 12 or more (20 recommended) | The installation's tasks take about 10 vCPU at their default sizes, and an upgrade starts new tasks before it stops the old. New accounts often start at 6. |
 | Room for one more VPC and one Elastic IP | Dosu gives the installation its own VPC, with a NAT gateway. Not checked with `--vpc`. |
 | Your VPC and two private subnets in different zones (`--vpc`) | The installation's tasks and RDS run in them, and reach out through your NAT or firewall. |
@@ -265,9 +265,9 @@ Redirect URI: https://ADX_DOMAIN/auth/v1/callback
 
 ## 6. Apply the bootstrap
 
-One module, `adx-aws-bootstrap`, makes everything on your side in one apply:
+One module, `dosu-aws-bootstrap`, makes everything on your side in one apply:
 
-- `adx-manager`, the role Dosu assumes, with narrow permissions and explicit
+- `dosu-manager`, the role Dosu assumes, with narrow permissions and explicit
   denies;
 - a task role and an execution role for each of the installation's workloads,
   and the role of the function that runs its jobs;
@@ -277,7 +277,7 @@ One module, `adx-aws-bootstrap`, makes everything on your side in one apply:
 - S3 Block Public Access for the whole account.
 
 Its README
-(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/aws/modules/adx-aws-bootstrap/README.md`,
+(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/aws/modules/dosu-aws-bootstrap/README.md`,
 at H1's tag) lists exactly what Dosu may and may not do. Give it to whoever
 reviews the change.
 
@@ -296,8 +296,8 @@ provider "aws" {
   region = "REGION"
 }
 
-module "adx" {
-  source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-aws-bootstrap?ref=vX.Y.Z" # H1's tag
+module "dosu" {
+  source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-aws-bootstrap?ref=vX.Y.Z" # H1's tag
 
   region        = "REGION"
   dosu_role_arn = "…" # H1
@@ -311,7 +311,7 @@ module "adx" {
 }
 
 output "bootstrap" {
-  value = module.adx
+  value = module.dosu
 }
 ```
 
@@ -323,14 +323,14 @@ tofu apply plan.out         # a minute or two
 ```
 
 **If AWS changes in your account go through CloudFormation**, deploy it as a
-stack instead. The template, `deploy/aws/cloudformation/adx-ecs-bootstrap.yaml`
-at H1's tag, is generated from `adx-aws-bootstrap` and grants exactly the
+stack instead. The template, `deploy/aws/cloudformation/dosu-ecs-bootstrap.yaml`
+at H1's tag, is generated from `dosu-aws-bootstrap` and grants exactly the
 same. It's too big to send inline, so it goes through any S3 bucket you can
 write to (the console does that itself when you upload the file):
 
 ```bash
-aws cloudformation deploy --stack-name adx-bootstrap \
-  --template-file adx-ecs-bootstrap.yaml --s3-bucket A_BUCKET_OF_YOURS \
+aws cloudformation deploy --stack-name dosu-bootstrap \
+  --template-file dosu-ecs-bootstrap.yaml --s3-bucket A_BUCKET_OF_YOURS \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides DosuRoleArn=… ExternalId=…
 ```
@@ -338,13 +338,13 @@ aws cloudformation deploy --stack-name adx-bootstrap \
 It uses AWS managed keys (for your own KMS key, use the module), and can't
 turn on S3 Block Public Access for the account: do that yourself if you
 want it (step 8 warns while it's off). In step 8, pass `--bootstrap-stack
-adx-bootstrap` instead of `--bootstrap-dir`.
+dosu-bootstrap` instead of `--bootstrap-dir`.
 
 ## 7. Fill the provided secrets
 
 Three secrets only you can fill: your OpenAI and Anthropic keys, and the
-sign-in client's secret (step 5), in `adx-google-client-secret` for Google
-or `adx-oidc-client-secret` for any other provider. The other of those two
+sign-in client's secret (step 5), in `dosu-google-client-secret` for Google
+or `dosu-oidc-client-secret` for any other provider. The other of those two
 stays empty: nothing reads it. ECS won't start a task whose secret has no
 value, so they must be set before Dosu's app stack. The fourth, the license
 key, Dosu writes itself after H5: its role may write that one secret, and
@@ -355,12 +355,12 @@ each value and keeps it out of shell history, your transcript and any file.
 put() { printf '%s: ' "$1"; read -rs v; echo
         aws secretsmanager put-secret-value --secret-id "$1" --secret-string "$v" > /dev/null && echo "  set"
         unset v; }
-put adx-openai-api-key
-put adx-anthropic-api-key
-put adx-google-client-secret    # or, for any other provider: put adx-oidc-client-secret
+put dosu-openai-api-key
+put dosu-anthropic-api-key
+put dosu-google-client-secret    # or, for any other provider: put dosu-oidc-client-secret
 ```
 
-`adx-openai-embedding-api-key` stays
+`dosu-openai-embedding-api-key` stays
 empty unless Dosu asks for a separate embedding key.
 
 ## 8. Check it, and send H5
@@ -370,10 +370,10 @@ Run the preflight again, after the bootstrap. It checks:
 - that the bootstrap is for ECS, in this account and region;
 - that the secrets you fill have values (of the two sign-in clients'
   secrets, one);
-- that Dosu may assume `adx-manager` with the external ID;
+- that Dosu may assume `dosu-manager` with the external ID;
 - whether S3 Block Public Access is on for the account.
 
-It also writes `adx-bootstrap.json`, the bootstrap's outputs (ARNs and names
+It also writes `dosu-bootstrap.json`, the bootstrap's outputs (ARNs and names
 only, no secret values), and prints H5:
 
 ```bash
@@ -382,7 +382,7 @@ only, no secret values), and prints H5:
 
 Add one line to `h5.txt` for step 4, `Image signature: verified for
 sha256:…` and `Copied to REGISTRY/dosu-adx@sha256:…`, then
-give your operator `h5.txt` and `adx-bootstrap.json` to send.
+give your operator `h5.txt` and `dosu-bootstrap.json` to send.
 
 Dosu takes it from here. Your next step is step 9 if H6 arrives, otherwise
 step 10 when H7 arrives.
@@ -393,7 +393,7 @@ With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Route 53 name servers. At the DNS provider for the parent
 domain, add four `NS` records named for the installation's subdomain (for
-`adx.example.com` under `example.com`, the name `adx`), one per name server.
+`dosu.example.com` under `example.com`, the name `dosu`), one per name server.
 Then:
 
 ```bash
@@ -414,13 +414,13 @@ signs in with that email. No one else can sign in until they have. After
 that date, ask Dosu to open it again.
 
 **If you didn't**, H7 carries one command,
-`aws lambda invoke … adx-job-runner …`. When it arrives, with the person who
+`aws lambda invoke … dosu-job-runner …`. When it arrives, with the person who
 will be the first admin at hand, run it as the account's admin. It runs the
 installation's first-admin job and waits for it, up to a few minutes:
 
 ```bash
-aws lambda invoke --region REGION --function-name adx-job-runner … /dev/stdout   # exactly as in H7
-aws logs tail /adx/first-admin-job --since 15m --region REGION
+aws lambda invoke --region REGION --function-name dosu-job-runner … /dev/stdout   # exactly as in H7
+aws logs tail /dosu/first-admin-job --since 15m --region REGION
 ```
 
 The invoke should return `"exit_code": 0`, and the log should say `licensed
@@ -448,36 +448,36 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 
 ## After the deployment
 
-- **Logs, when Dosu asks.** `adx-manager` can't read log events, by design.
-  If Dosu asks for a job's or service's log (`aws logs tail /adx/init-job
+- **Logs, when Dosu asks.** `dosu-manager` can't read log events, by design.
+  If Dosu asks for a job's or service's log (`aws logs tail /dosu/init-job
   --since 1h`, say), read it first, then share what's relevant, never a
-  secret. Each workload logs to `/adx/WORKLOAD`.
+  secret. Each workload logs to `/dosu/WORKLOAD`.
 - **A support window, when Dosu needs to debug.** Rather than sending logs one
   by one, set `support_window_expires` in your bootstrap to a time at most 7
-  days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may read the
-  installation's log groups (`/adx/*` and the job runner's) until then, and no
+  days ahead (`"2026-12-12T17:00:00Z"`) and apply: `dosu-manager` may read the
+  installation's log groups (`/dosu/*` and the job runner's) until then, and no
   others. The access stops working by itself at that time. Nothing else
   changes: no data or secrets, and live tail, exporting and streaming logs
   stay denied. The CloudFormation template doesn't open a window: use the
   module. Opening one for the first install saves most log requests. Set it
   back to null and apply to close it early; CloudTrail records Dosu's reads.
-- **Watch CloudTrail** for `adx-manager` sessions: each names Dosu's
+- **Watch CloudTrail** for `dosu-manager` sessions: each names Dosu's
   operator as its source identity.
 - **Each release**: step 4 for the new digest, before Dosu upgrades.
 - **A new client secret, with a provider other than Google.** Put it in
-  `adx-oidc-client-secret` (step 7's `put`), then ask Dosu to run the
+  `dosu-oidc-client-secret` (step 7's `put`), then ask Dosu to run the
   sign-in job again: the auth service keeps the secret the job gave it, and
   an apply runs the job only for a new release or other sign-in settings.
 - **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap` (or
   `DosuAccess=false` on the stack), apply, and "Revoke active sessions" on the
-  `adx-manager` role in IAM to end those already open (an hour at most). The
+  `dosu-manager` role in IAM to end those already open (an hour at most). The
   installation keeps running.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| The bootstrap fails creating `adx-*` secrets: `already scheduled for deletion` | An earlier bootstrap's secrets are in their 30-day recovery window. Step 2's preflight says which, and how to restore or remove them. |
+| The bootstrap fails creating `dosu-*` secrets: `already scheduled for deletion` | An earlier bootstrap's secrets are in their 30-day recovery window. Step 2's preflight says which, and how to restore or remove them. |
 | The bootstrap fails on `iam:CreateRole` with a permissions boundary error | An SCP requires a boundary on new roles: set `permissions_boundary_arn`. |
 | Dosu says tasks fail with `ResourceInitializationError: unable to pull secrets` | A secret a task reads has no value: step 7, then step 8 again. |
 | Dosu says tasks fail with `CannotPullContainerError` | The image isn't in your ECR at that digest: step 4 for H1's digest. |
@@ -485,7 +485,7 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | The first-admin job fails with `ADX_LICENSE_KEY is empty` | Dosu hasn't written the license key yet (H3). Ask Dosu. |
 | `could not reach https://telemetry.dosu.dev/v1/license` | With your own VPC, the tasks have no way out to it: step 3's list. |
 | `Dosu does not recognize ADX_LICENSE_KEY, or it was revoked` | Ask Dosu to check the license and write the key again. |
-| The invoke says `The job … failed (exit code 1)` | The reason is in the job's log: `aws logs tail /adx/first-admin-job --since 15m`. |
+| The invoke says `The job … failed (exit code 1)` | The reason is in the job's log: `aws logs tail /dosu/first-admin-job --since 15m`. |
 | `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone in the Workspace (with another provider, everyone it signs in) can. To name someone else, ask Dosu to change it. |
 | `the organization exists already, so nothing opened` | The first admin already signed in. Admins sign in as usual. |
 | `400: OAuth callback with invalid state: token is expired` | More than five minutes between opening `/auth/sign-in` and finishing the provider's sign-in. Start again; if ten minutes have passed since the job, run it again first. |

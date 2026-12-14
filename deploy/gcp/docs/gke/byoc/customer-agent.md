@@ -43,11 +43,11 @@ Dosu's platform stack makes the secrets, after your bootstrap.
 Choose before step 6, and say which in H2.
 
 - **Push mode** (the default): Dosu installs and upgrades the installation's
-  Helm chart as `adx-manager`, through the cluster's DNS endpoint. You run
+  Helm chart as `dosu-manager`, through the cluster's DNS endpoint. You run
   nothing in the cluster after the bootstrap.
 - **Pull mode**: your own Argo CD installs the chart from Dosu's public
   mirror, `github.com/dosu-ai/byoc`, at the release's tag, with values Dosu
-  sends you (HP) and you commit to your GitOps repository. `adx-manager` gets
+  sends you (HP) and you commit to your GitOps repository. `dosu-manager` gets
   no role on the cluster, so Dosu never reaches it, and each upgrade lands
   when you commit it. Pick it when Dosu mustn't reach the control plane (a
   private endpoint) or every change to the cluster goes through Git. Argo CD
@@ -77,7 +77,7 @@ are the record of this deployment on your side.
   secret, write it to a file in a repository, or put it in a `*.tfvars`
   file or a message to Dosu.
 - **Never give Dosu credentials.** Dosu reaches the project only by acting
-  as `adx-manager`, which its own service account may do and nothing else.
+  as `dosu-manager`, which its own service account may do and nothing else.
   If Dosu seems to need more access, that's a bug in the procedure: tell
   your operator and stop.
 - **Don't apply the platform or app stacks.** Those are Dosu's.
@@ -321,17 +321,17 @@ Redirect URI: https://ADX_DOMAIN/auth/v1/callback
 
 ## 6. Apply the bootstrap
 
-One module, `adx-gke-customer`, makes everything on your side in one apply.
+One module, `dosu-gke-customer`, makes everything on your side in one apply.
 In Google Cloud:
 
-- `adx-manager`, the service account Dosu acts as, with a narrow custom
+- `dosu-manager`, the service account Dosu acts as, with a narrow custom
   role and no `container.*` permission, plus `roles/container.clusterViewer`
   (the cluster's address, nothing inside it);
 - the accounts of the four workloads that call Google's APIs, each trusting
   only its own Kubernetes ServiceAccount through Workload Identity, and
-  `adx-secrets`, which the External Secrets Operator reads secrets as;
-- a grant that lets `adx-manager` add a version to one secret,
-  `adx-license-key`, and read none, so Dosu writes the license key itself;
+  `dosu-secrets`, which the External Secrets Operator reads secrets as;
+- a grant that lets `dosu-manager` add a version to one secret,
+  `dosu-license-key`, and read none, so Dosu writes the license key itself;
 - with `node_service_account`, read access for your nodes to the Artifact
   Registry repositories in this project, which is how they pull Dosu's image;
 - the bucket for Dosu's OpenTofu state;
@@ -341,7 +341,7 @@ In Google Cloud:
 In the cluster:
 
 - the installation's namespace and ServiceAccounts;
-- `adx-manager`'s Role, in the `adx` namespace only, with no access to
+- `dosu-manager`'s Role, in the `dosu` namespace only, with no access to
   Secrets, exec, logs or anything cluster-scoped;
 - the admission policies that hold every pod of the installation to its own
   identity, command and image;
@@ -350,8 +350,8 @@ In the cluster:
 The plan reads the cluster first and stops, with the command that fixes
 it, if the cluster is missing or lacks Workload Identity or the Gateway API.
 
-adx-gcp-bootstrap's README
-(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/gcp/modules/adx-gcp-bootstrap/README.md`,
+dosu-gcp-bootstrap's README
+(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/gcp/modules/dosu-gcp-bootstrap/README.md`,
 at H1's tag) lists exactly what Dosu may and may not do. Give it to whoever
 reviews the change.
 
@@ -406,8 +406,8 @@ provider "kubernetes" {
   token = data.google_client_config.this.access_token
 }
 
-module "adx" {
-  source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gke-customer?ref=vX.Y.Z" # H1's tag
+module "dosu" {
+  source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gke-customer?ref=vX.Y.Z" # H1's tag
 
   project_id           = "PROJECT_ID"
   region               = "REGION"
@@ -427,11 +427,11 @@ module "adx" {
   # admission_mode   = "deny"   # after a clean upgrade; starts at "warn"
   # create_kms_key   = true     # a CMEK key for the installation's data
   # vertex_ai_access = true     # the installation's models on Vertex AI in this project (H1 says): no model API keys
-  # pull_mode        = true     # pull mode: your Argo CD installs the chart, and adx-manager gets no cluster role
+  # pull_mode        = true     # pull mode: your Argo CD installs the chart, and dosu-manager gets no cluster role
 }
 
 output "bootstrap" {
-  value = module.adx.bootstrap
+  value = module.dosu.bootstrap
 }
 ```
 
@@ -448,14 +448,14 @@ tofu apply plan.out         # a minute or two
 ```
 
 If the project's admins and the cluster's are different teams, apply the
-two halves separately instead: `adx-gcp-bootstrap` with `runtime = "gke"`,
-then `adx-k8s-bootstrap` with the first one's `gke` output. Each module's
+two halves separately instead: `dosu-gcp-bootstrap` with `runtime = "gke"`,
+then `dosu-k8s-bootstrap` with the first one's `gke` output. Each module's
 README at H1's tag shows how.
 
 ## 7. Check it, and send H5
 
 ```bash
-kubectl get secretstore -n adx adx     # STATUS Valid: ESO can act as adx-secrets
+kubectl get secretstore -n dosu dosu     # STATUS Valid: ESO can act as dosu-secrets
 ```
 
 `InvalidProviderConfig` for a minute after the apply is IAM catching up.
@@ -466,7 +466,7 @@ does this for you). It checks:
 - that the SecretStore is `Valid`;
 - that the four ServiceAccounts carry their Workload Identity annotation.
 
-It also writes `adx-bootstrap.json`, the bootstrap's outputs (emails and
+It also writes `dosu-bootstrap.json`, the bootstrap's outputs (emails and
 names only, no secret values), and prints H5:
 
 ```bash
@@ -476,7 +476,7 @@ names only, no secret values), and prints H5:
 
 Add one line to `h5.txt` for step 4, `Image signature: verified for
 sha256:…` and `Copied to REGISTRY/dosu-adx@sha256:…`,
-then give your operator `h5.txt` and `adx-bootstrap.json` to send.
+then give your operator `h5.txt` and `dosu-bootstrap.json` to send.
 
 Dosu takes it from here. Your next step is step 8 if H6 arrives, otherwise
 step 9 when H3 arrives.
@@ -487,8 +487,8 @@ With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Cloud DNS name servers (`ns-cloud-…googledomains.com`). At the
 DNS provider for the parent domain, add four `NS` records named for the
-installation's subdomain (for `adx.example.com` under `example.com`, the name
-`adx`), one per name server. Then:
+installation's subdomain (for `dosu.example.com` under `example.com`, the name
+`dosu`), one per name server. Then:
 
 ```bash
 dig +short NS ADX_DOMAIN @1.1.1.1     # the four name servers
@@ -500,7 +500,7 @@ can't finish the certificate until this answers.
 ## 9. Fill your secrets (after H3)
 
 H3 says Dosu's platform stack has made the installation's secrets, empty, and
-that the license key is already in `adx-license-key` (Dosu may add a version
+that the license key is already in `dosu-license-key` (Dosu may add a version
 to that one secret, and read none). Three secrets only you can fill: your
 OpenAI and Anthropic keys, and the sign-in client's secret (step 5). Have your
 operator run this in their own terminal: it prompts for each value and keeps
@@ -510,10 +510,10 @@ it out of shell history, your transcript and any file.
 put() { printf '%s: ' "$1"; read -rs v; echo
         printf %s "$v" | gcloud secrets versions add "$1" --project PROJECT_ID --data-file=- > /dev/null && echo "  set"
         unset v; }
-put adx-openai-api-key
-put adx-anthropic-api-key
-put adx-google-client-secret    # Google Workspace; with any other provider, instead:
-# put adx-oidc-client-secret
+put dosu-openai-api-key
+put dosu-anthropic-api-key
+put dosu-google-client-secret    # Google Workspace; with any other provider, instead:
+# put dosu-oidc-client-secret
 ```
 
 With the installation's models on Vertex AI (`vertex_ai_access`), skip the two
@@ -527,10 +527,10 @@ models are not offered to every project: before choosing Vertex, check that
 `openai/gpt-6-luna` and `openai/gpt-6.1-sol` answer on the project's
 `endpoints/openapi/chat/completions`. A 404 means they aren't, and the GPT
 models need OpenAI's API instead (Dosu sets `llm.gpt_provider = "openai"` and
-you fill `adx-openai-api-key`).
+you fill `dosu-openai-api-key`).
 
 The other client's secret stays empty: nothing reads it. So does
-`adx-openai-embedding-api-key`, unless Dosu asks for a separate embedding
+`dosu-openai-embedding-api-key`, unless Dosu asks for a separate embedding
 key.
 
 Then check them and the license key, and try the models the installation
@@ -556,42 +556,42 @@ values Dosu's app stack would have installed with. It holds names, addresses
 and Secret Manager references, never a secret value. In your GitOps
 repository, commit:
 
-- `adx/chart-values.yaml`, HP's file as it came. Don't edit it: Dosu sends a
+- `dosu/chart-values.yaml`, HP's file as it came. Don't edit it: Dosu sends a
   new one with each release.
-- `adx/overrides.yaml`, yours, applied over Dosu's: replicas, resources,
+- `dosu/overrides.yaml`, yours, applied over Dosu's: replicas, resources,
   `nodeSelector`, tolerations. `{}` to start.
-- The Application, as in the chart's README (deploy/k8s/chart/adx/README.md,
+- The Application, as in the chart's README (deploy/k8s/chart/dosu/README.md,
   Installing with Argo CD), with `targetRevision` HP's tag, both value files,
   your repository as the `values` source, `CreateNamespace=false` (the
-  bootstrap made `adx`) and `ServerSideApply=true`.
+  bootstrap made `dosu`) and `ServerSideApply=true`.
 
 Argo CD reads your repository with its own credential, such as a read-only
 deploy key. Once the Application syncs, watch it:
 
 ```bash
-kubectl -n argocd get application adx -w        # Synced, Healthy
-kubectl -n adx get jobs,pods
-kubectl -n adx get gateway adx                  # PROGRAMMED True, a few minutes after
-kubectl -n adx get pods -o jsonpath='{.items[*].spec.containers[*].image}' | tr ' ' '\n' | sort -u
+kubectl -n argocd get application dosu -w        # Synced, Healthy
+kubectl -n dosu get jobs,pods
+kubectl -n dosu get gateway dosu                  # PROGRAMMED True, a few minutes after
+kubectl -n dosu get pods -o jsonpath='{.items[*].spec.containers[*].image}' | tr ' ' '\n' | sort -u
 ```
 
-Every image in `adx` should end in HP's digest. The first sync takes 5 to 15
+Every image in `dosu` should end in HP's digest. The first sync takes 5 to 15
 minutes: the jobs run first (Argo CD runs Helm's hooks as its own), and while
 the cluster autoscaler adds a node the Application can show `Degraded` with
-pods `Pending`. With a first admin named in H2, the `adx-first-admin-named`
+pods `Pending`. With a first admin named in H2, the `dosu-first-admin-named`
 job runs after the sync, as a PostSync hook.
 
-If the sync fails, `kubectl -n argocd describe application adx` names the
-resource; `ExternalSecret/adx-secrets` failing means a secret in step 9 has
+If the sync fails, `kubectl -n argocd describe application dosu` names the
+resource; `ExternalSecret/dosu-secrets` failing means a secret in step 9 has
 no version yet. Then send:
 
 ```text
 HP done: the chart synced
 
-Application: adx, revision <your commit>, Synced and Healthy at <time>
+Application: dosu, revision <your commit>, Synced and Healthy at <time>
 Chart: dosu-ai/byoc <HP's tag>
-Images: every image in adx at sha256:<HP's digest>
-Gateway adx: PROGRAMMED True
+Images: every image in dosu at sha256:<HP's digest>
+Gateway dosu: PROGRAMMED True
 ```
 
 Dosu checks the installation from outside and sends H7.
@@ -609,8 +609,8 @@ seven days, run the job below instead.
 the person who will be the first admin at hand:
 
 ```bash
-kubectl -n adx create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)
-kubectl -n adx logs -f job/adx-first-admin-…     # the name the last command printed
+kubectl -n dosu create job --from=cronjob/dosu-first-admin dosu-first-admin-$(date +%s)
+kubectl -n dosu logs -f job/dosu-first-admin-…     # the name the last command printed
 ```
 
 The log should say `licensed to <customer>` and then that for ten minutes
@@ -638,14 +638,14 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 
 ## After the deployment
 
-- **Logs, when Dosu asks.** `adx-manager` can't read pod logs or Cloud
+- **Logs, when Dosu asks.** `dosu-manager` can't read pod logs or Cloud
   Logging, by design. If Dosu asks for a job's or pod's log (`kubectl -n
-  adx logs job/adx-init`, say), read it first, then share what's relevant,
+  dosu logs job/dosu-init`, say), read it first, then share what's relevant,
   never a secret.
 - **A support window, when Dosu needs to debug.** Rather than sending logs
   one by one, set `support_window_expires` in your bootstrap to a time at
-  most 7 days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may
-  read the `adx` namespace's containers' logs (a log view, `adx-support`,
+  most 7 days ahead (`"2026-12-12T17:00:00Z"`) and apply: `dosu-manager` may
+  read the `dosu` namespace's containers' logs (a log view, `dosu-support`,
   that holds only theirs) until then, and
   the grant stops working by itself at that time. No audit log or other
   workload's logs are in its view. Nothing else changes: no data, secrets or
@@ -653,11 +653,11 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   requests. Set it back to null and apply to close it early. To audit
   Dosu's reads, turn on Data Access audit logs (`DATA_READ`) for Cloud
   Logging first: Google Cloud leaves them off.
-- **Watch the audit logs** for `adx-manager@PROJECT_ID.iam.gserviceaccount.com`:
+- **Watch the audit logs** for `dosu-manager@PROJECT_ID.iam.gserviceaccount.com`:
   the project's Admin Activity audit log records every change it makes, and
   GKE's records its requests to the cluster. Send them somewhere Dosu can't
   reach, such as an organization-level sink.
-- **Admission warnings.** `kubectl get events -n adx | grep -i admission`.
+- **Admission warnings.** `kubectl get events -n dosu | grep -i admission`.
   After the first upgrade with none, set `admission_mode = "deny"` and
   apply your bootstrap again.
 - **Each release**: step 4 for the new digest, before Dosu upgrades. In
@@ -666,16 +666,16 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   `targetRevision` together, in one commit, then send "HP done" as in step
   9a. The two move together because the admission policies admit images
   only by the digest the values name.
-- **Changing the sign-in client's secret** in `adx-oidc-client-secret` (any
+- **Changing the sign-in client's secret** in `dosu-oidc-client-secret` (any
   provider but Google): add a version as in step 9. The auth service keeps
   the secret the chart's sign-in job gave it, and the job runs on its own
   only when Dosu installs or upgrades the release. So once the External
-  Secrets Operator has copied the new value into `adx-secrets` (its refresh
+  Secrets Operator has copied the new value into `dosu-secrets` (its refresh
   interval, an hour by default), run the job again:
-  `kubectl -n adx create job --from=cronjob/adx-sign-in adx-sign-in-$(date +%s)`.
+  `kubectl -n dosu create job --from=cronjob/dosu-sign-in dosu-sign-in-$(date +%s)`.
 - **Revoking Dosu's access:** `dosu_access = false`, apply, and, to end tokens
   already minted (an hour at most),
-  `gcloud iam service-accounts disable adx-manager@PROJECT_ID.iam.gserviceaccount.com`.
+  `gcloud iam service-accounts disable dosu-manager@PROJECT_ID.iam.gserviceaccount.com`.
   The installation keeps running. Enable it again before you restore access.
 
 ## Troubleshooting
@@ -685,10 +685,10 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | The plan stops at `data.google_container_cluster.this`: "must exist … with Workload Identity" or "needs the Gateway API" | The cluster is missing, in another project, or lacks the feature: run the command the message gives, then plan again. |
 | `Permission 'iam.serviceAccounts.setIamPolicy' denied … (or it may not exist)` | The project's Workload Identity pool doesn't exist yet: the cluster with Workload Identity must come first. |
 | `not in permitted organization` on Dosu's binding | Domain restricted sharing: allow Dosu's Cloud Identity customer ID (H1) for this project. |
-| `kubectl get secretstore` isn't `Valid` after a few minutes | ESO can't act as `adx-secrets`: `kubectl describe secretstore -n adx adx`. Check ESO's ServiceAccount `adx-secrets` carries the annotation and the node pools use `GKE_METADATA`. |
-| `violates PodSecurity "restricted:latest"` | You ran a check pod in `adx`. Run it in another namespace. |
+| `kubectl get secretstore` isn't `Valid` after a few minutes | ESO can't act as `dosu-secrets`: `kubectl describe secretstore -n dosu dosu`. Check ESO's ServiceAccount `dosu-secrets` carries the annotation and the node pools use `GKE_METADATA`. |
+| `violates PodSecurity "restricted:latest"` | You ran a check pod in `dosu`. Run it in another namespace. |
 | Pods stay in `ImagePullBackOff` with `failed to fetch oauth token` | The nodes' account can't read your copy's repository: set `node_service_account` (H2) and apply again. |
-| The first-admin job fails with `ADX_LICENSE_KEY is empty` | ESO hasn't synced the key Dosu wrote (H3): `kubectl get externalsecret -n adx`. Ask Dosu. |
+| The first-admin job fails with `ADX_LICENSE_KEY is empty` | ESO hasn't synced the key Dosu wrote (H3): `kubectl get externalsecret -n dosu`. Ask Dosu. |
 | `could not reach https://telemetry.dosu.dev/v1/license` | Step 3: the pods have no way out to it. |
 | `Dosu does not recognize ADX_LICENSE_KEY, or it was revoked` | Ask Dosu to check the license and write the key again. |
 | `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone the provider signs in can (with Google, everyone in the Workspace). To name someone else, ask Dosu to change it, or wait out the seven days and run the job. |

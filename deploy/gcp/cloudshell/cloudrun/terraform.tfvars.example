@@ -20,3 +20,4 @@ invoker_access       = "check_off"                    # H2: Invoker access
 # support_window_expires = "2026-12-12T17:00:00Z"
 # Only if your _Default log bucket is regional (gcloud logging buckets list):
 # support_window_log_location = "europe-west1"
+# name = "adx"  # only for an installation made before the rename to dosu

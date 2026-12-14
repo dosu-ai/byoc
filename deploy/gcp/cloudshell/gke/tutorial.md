@@ -3,8 +3,8 @@
 <walkthrough-tutorial-duration duration="15"></walkthrough-tutorial-duration>
 
 This applies your side of your Dosu installation to your GKE cluster:
-`adx-manager` (the service account the Dosu team deploys the installation as),
-the workloads' accounts, the installation's namespace, `adx-manager`'s Role in
+`dosu-manager` (the service account the Dosu team deploys the installation as),
+the workloads' accounts, the installation's namespace, `dosu-manager`'s Role in
 it and the admission policies. It runs as you, from this checkout of
 `github.com/dosu-ai/byoc` at the release Dosu named in its kickoff (H1). It
 creates no keys, and no secret passes through it.
@@ -101,7 +101,7 @@ tofu init -backend-config=bucket=<walkthrough-project-id/>-adx-bootstrap-state
 
 ## Apply
 
-Read the plan before you apply it: about 80 to add, all of them `adx-*`
+Read the plan before you apply it: about 80 to add, all of them `dosu-*`
 accounts, bindings and Kubernetes objects, and one Binary Authorization
 policy only if you set `binauthz_policy = true`.
 
@@ -110,8 +110,8 @@ tofu plan -out=plan.out
 tofu apply plan.out
 ```
 
-What Dosu may and may not do as `adx-manager` is in adx-gcp-bootstrap's
-README: `cloudshell edit ../../modules/adx-gcp-bootstrap/README.md`.
+What Dosu may and may not do as `dosu-manager` is in dosu-gcp-bootstrap's
+README: `cloudshell edit ../../modules/dosu-gcp-bootstrap/README.md`.
 
 ## Send H5
 
@@ -121,10 +121,10 @@ Give IAM a minute, then check the bootstrap and write H5:
 ../../scripts/gke-preflight.sh after --project <walkthrough-project-id/> \
   --cluster CLUSTER --location LOCATION --bootstrap-dir . > h5.txt
 cat h5.txt
-cloudshell download adx-bootstrap.json
+cloudshell download dosu-bootstrap.json
 ```
 
-Send Dosu `h5.txt` and `adx-bootstrap.json` (emails and names, no
+Send Dosu `h5.txt` and `dosu-bootstrap.json` (emails and names, no
 secrets). Dosu takes it from here, and tells you when to fill your secrets
 (H3).
 

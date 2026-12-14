@@ -1,17 +1,17 @@
-# adx-aws-bootstrap as CloudFormation
+# dosu-aws-bootstrap as CloudFormation
 
 Your side of your Dosu installation in AWS, as a CloudFormation stack, for
 accounts where AWS changes go through CloudFormation. Each template is
-[adx-aws-bootstrap](../modules/adx-aws-bootstrap) for one runtime:
+[dosu-aws-bootstrap](../modules/dosu-aws-bootstrap) for one runtime:
 
-- [adx-ecs-bootstrap.yaml](adx-ecs-bootstrap.yaml), `runtime = "ecs"`, in an
-  account dedicated to the installation: `adx-manager`, with the same policies
+- [dosu-ecs-bootstrap.yaml](dosu-ecs-bootstrap.yaml), `runtime = "ecs"`, in an
+  account dedicated to the installation: `dosu-manager`, with the same policies
   and denies; each workload's task and execution roles; the job runner's role;
   the empty secrets; Dosu's state bucket.
-- [adx-eks-bootstrap.yaml](adx-eks-bootstrap.yaml), `runtime = "eks"`, for
-  your EKS cluster: `adx-manager`, with the same policies and denies; its
+- [dosu-eks-bootstrap.yaml](dosu-eks-bootstrap.yaml), `runtime = "eks"`, for
+  your EKS cluster: `dosu-manager`, with the same policies and denies; its
   EKS access entry; the workloads' Pod Identity roles and associations;
-  `adx-secrets` (IRSA); the empty secrets; Dosu's state bucket.
+  `dosu-secrets` (IRSA); the empty secrets; Dosu's state bucket.
 
 [generate.py](generate.py) writes both from the module itself. CI
 generates them again on every change and fails if either differs, so they
@@ -29,8 +29,8 @@ goes through an S3 bucket of yours, any you can write to (the console does
 this on its own when you upload the file):
 
 ```bash
-aws cloudformation deploy --stack-name adx-bootstrap \
-  --template-file adx-ecs-bootstrap.yaml \
+aws cloudformation deploy --stack-name dosu-bootstrap \
+  --template-file dosu-ecs-bootstrap.yaml \
   --s3-bucket A_BUCKET_OF_YOURS \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
@@ -38,24 +38,24 @@ aws cloudformation deploy --stack-name adx-bootstrap \
     ExternalId=…
 ```
 
-Then `ecs-preflight.sh after --bootstrap-stack adx-bootstrap` writes
-`adx-bootstrap.json`, the file Dosu reads, from the stack's outputs.
+Then `ecs-preflight.sh after --bootstrap-stack dosu-bootstrap` writes
+`dosu-bootstrap.json`, the file Dosu reads, from the stack's outputs.
 
 ## On EKS
 
 ```bash
-aws cloudformation deploy --stack-name adx-bootstrap \
-  --template-file adx-eks-bootstrap.yaml \
+aws cloudformation deploy --stack-name dosu-bootstrap \
+  --template-file dosu-eks-bootstrap.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
     DosuRoleArn=arn:aws:iam::…:role/… \
     ExternalId=… \
     ClusterName=prod \
     OidcProviderArn=arn:aws:iam::…:oidc-provider/oidc.eks.REGION.amazonaws.com/id/… \
-    Domain=adx.example.com
+    Domain=dosu.example.com
 ```
 
-The cluster half, adx-k8s-bootstrap, is below.
+The cluster half, dosu-k8s-bootstrap, is below.
 
 ## Not covered
 
@@ -69,21 +69,22 @@ The cluster half, adx-k8s-bootstrap, is below.
   provider (EKS). `eks-preflight.sh before` checks the same things, before
   you deploy.
 - **The cluster half (EKS).** Kubernetes objects have no CloudFormation form, so
-  apply [adx-k8s-bootstrap](../../k8s/modules/adx-k8s-bootstrap) with
+  apply [dosu-k8s-bootstrap](../../k8s/modules/dosu-k8s-bootstrap) with
   OpenTofu. It reads this stack's outputs:
 
 ```hcl
-data "aws_cloudformation_stack" "adx" {
-  name = "adx-bootstrap"
+data "aws_cloudformation_stack" "dosu" {
+  name = "dosu-bootstrap"
 }
 
 locals {
-  eks = jsondecode(data.aws_cloudformation_stack.adx.outputs["BootstrapEks"])
+  eks = jsondecode(data.aws_cloudformation_stack.dosu.outputs["BootstrapEks"])
 }
 
 module "adx_k8s_bootstrap" {
-  source = "github.com/dosu-ai/byoc//deploy/k8s/modules/adx-k8s-bootstrap?ref=vX.Y.Z"
+  source = "github.com/dosu-ai/byoc//deploy/k8s/modules/dosu-k8s-bootstrap?ref=vX.Y.Z"
 
+  name                        = try(local.eks.name, "adx") # a stack from before the rename has no name
   namespace                   = local.eks.namespace
   manager_group               = local.eks.manager_group
   secrets_provider            = "external-secrets"
@@ -95,5 +96,5 @@ module "adx_k8s_bootstrap" {
 
 Each `Bootstrap*` output is one of the module's outputs, as JSON, and is
 named in its description. `ecs-preflight.sh after --bootstrap-stack
-adx-bootstrap` (or `eks-preflight.sh`) puts them together as
-`adx-bootstrap.json`, the file Dosu reads.
+dosu-bootstrap` (or `eks-preflight.sh`) puts them together as
+`dosu-bootstrap.json`, the file Dosu reads.

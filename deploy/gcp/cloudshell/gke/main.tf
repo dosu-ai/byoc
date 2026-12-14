@@ -1,5 +1,5 @@
-# The customer's side of ADX on GKE, ready to apply from Cloud Shell
-# (tutorial.md). It applies adx-gke-customer from this checkout, at the
+# The customer's side of Dosu on GKE, ready to apply from Cloud Shell
+# (tutorial.md). It applies dosu-gke-customer from this checkout, at the
 # release tag Cloud Shell cloned, as you: your own credentials, owner on the
 # project and cluster-admin on the cluster. Copy terraform.tfvars.example to
 # terraform.tfvars and fill it.
@@ -16,6 +16,12 @@ terraform {
   backend "gcs" {
     prefix = "adx-bootstrap"
   }
+}
+
+variable "name" {
+  description = "What the installation's resources are named after: dosu-manager, dosu-api and so on. Set \"adx\" for an installation made before the rename."
+  type        = string
+  default     = "dosu"
 }
 
 variable "project_id" {
@@ -67,7 +73,7 @@ variable "support_window_expires" {
 }
 variable "namespace" {
   type    = string
-  default = "adx"
+  default = null
 }
 variable "binauthz_enforcement_mode" {
   type    = string
@@ -120,8 +126,10 @@ provider "kubernetes" {
   token = data.google_client_config.this.access_token
 }
 
-module "adx" {
-  source = "../../modules/adx-gke-customer"
+module "dosu" {
+  source = "../../modules/dosu-gke-customer"
+
+  name = var.name
 
   project_id           = var.project_id
   region               = var.region
@@ -149,5 +157,11 @@ module "adx" {
 }
 
 output "bootstrap" {
-  value = module.adx.bootstrap
+  value = module.dosu.bootstrap
+}
+
+# The module was named adx before the rename to Dosu.
+moved {
+  from = module.adx
+  to   = module.dosu
 }

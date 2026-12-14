@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a GKE cluster for ADX, and writes the customer's handoffs to Dosu.
+# Checks a GKE cluster for a Dosu installation, and writes the customer's handoffs to Dosu.
 #
 #   gke-preflight.sh before --project P --cluster NAME --location L --domain ADX_DOMAIN [options]
 #     Before the bootstrap: checks the cluster, its project and its way out,
@@ -9,29 +9,34 @@
 #     sign-in: the Okta domain, login.microsoftonline.com for Microsoft
 #     Entra, or the host of another provider's issuer.
 #   gke-preflight.sh after --project P --cluster NAME --location L --bootstrap-dir DIR
-#     After adx-gke-customer: checks the SecretStore is Valid and the
-#     ServiceAccounts are annotated, writes adx-bootstrap.json, and prints H5.
+#     After dosu-gke-customer: checks the SecretStore is Valid and the
+#     ServiceAccounts are annotated, writes dosu-bootstrap.json, and prints H5.
 #   gke-preflight.sh secrets --project P --cluster NAME --location L
 #     After H3, once you've filled your secrets: checks that they and the
-#     license key Dosu wrote have a value, that the models ADX calls answer
+#     license key Dosu wrote have a value, that the models Dosu calls answer
 #     (with the model API keys, or on Vertex AI), and prints the reply to H3.
 #     A key goes from Secret Manager straight into curl's headers on stdin:
 #     never into a variable, an argument, a file or the output. With
-#     --skip-models, the models aren't tried and no key is read.
+#     --skip-models, the models aren't tried and no key is read. --name NAME
+#     if you set the bootstrap's name (default dosu): the secrets' names start
+#     with it.
 #
 # Run it as the project's owner, with cluster-admin in the current kubectl
 # context. It changes nothing but a throwaway pod in --check-namespace, which
 # it deletes. Checks go to stderr; the handoff message to stdout:
 #
-#   ./gke-preflight.sh before --project acme-adx --cluster prod --location us-central1 \
-#     --domain adx.example.com > h2.txt
+#   ./gke-preflight.sh before --project acme-dosu --cluster prod --location us-central1 \
+#     --domain dosu.example.com > h2.txt
 #
+# ADX_SIGN_IN=saml: people sign in through a SAML provider (oidc.provider
+# "saml"), which has no client, so the Google and OpenID Connect clients'
+# empty secrets are not failures.
 # ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
 # api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
 # AI set it empty, and the others' empty secrets are not failures. With it
 # empty and ADX_LLM_PROVIDER=vertex, "secrets" tries the models on Vertex AI
 # in ADX_VERTEX_LOCATION (its GOOGLE_CLOUD_LOCATION, default global) with one
-# tiny request each, as you: ADX calls them as its own service account.
+# tiny request each, as you: Dosu calls them as its own service account.
 # Needs bash, gcloud, jq and curl, kubectl but for "secrets", and tofu or
 # terraform for "after".
 # Exits 1 if a required check fails.
@@ -43,10 +48,10 @@ unused_model_key() {
   [[ " ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " != *" $1 "* ]]
 }
 
-# The variable a secret ID holds: adx-openai-api-key is OPENAI_API_KEY.
-secret_env() { local e=${1#adx-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
+# The variable a secret ID holds: dosu-openai-api-key is OPENAI_API_KEY.
+secret_env() { local e=${1#"$install_name"-}; e=${e//-/_}; printf '%s' "$e" | tr '[:lower:]' '[:upper:]'; }
 
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 mode=${1:-}
 [[ $mode == before || $mode == after || $mode == secrets ]] || usage 1
@@ -54,6 +59,7 @@ shift
 
 project="" cluster="" location="" domain="" dns="delegate" alerts="" workspace=""
 image="ghcr.io" dosu_cidrs="" bootstrap_dir="" check_ns="default" first_admin="" sign_in_host="" skip_models=""
+install_name="dosu"
 while (($#)); do
   [[ $1 == -h || $1 == --help ]] && usage
   if [[ $1 == --skip-models ]]; then skip_models=1; shift; continue; fi
@@ -72,6 +78,7 @@ while (($#)); do
     --dosu-cidrs) dosu_cidrs=$2 ;;
     --bootstrap-dir) bootstrap_dir=$2 ;;
     --check-namespace) check_ns=$2 ;;
+    --name) install_name=$2 ;;
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
   shift 2
@@ -124,9 +131,9 @@ pool="$project.svc.id.goog"
 # separate_embedding_key, so an empty one is a warning. People sign in
 # through one identity provider, so one of the two clients' secrets has a
 # value and the other stays empty.
-provided=(adx-openai-api-key adx-anthropic-api-key adx-google-client-secret)
-embedding=adx-openai-embedding-api-key
-clients=" adx-google-client-secret adx-oidc-client-secret "
+provided=("$install_name"-{openai-api-key,anthropic-api-key,google-client-secret})
+embedding=$install_name-openai-embedding-api-key
+clients=" $install_name-google-client-secret $install_name-oidc-client-secret "
 
 # Whether the IPv4 CIDR $1 lies inside one of the comma-separated CIDRs $2.
 covered() {
@@ -148,7 +155,7 @@ has_version() {
   [[ -n $(g secrets versions list "$1" --filter 'state=ENABLED' --limit 1 --format 'value(name)' 2> /dev/null) ]]
 }
 
-# The models ADX calls, as their own APIs name them (apps/backend: the
+# The models Dosu calls, as their own APIs name them (apps/backend: the
 # agent's, memory's and the embeddings' defaults).
 CLAUDE_MODELS="claude-sonnet-5-5 claude-opus-5-5 claude-haiku-5-5 claude-haiku-4-5 claude-opus-4-6"
 GPT_MODELS="gpt-5.6-luna gpt-6.1-sol gpt-6.2-sol text-embedding-3-small"
@@ -189,7 +196,7 @@ models() {
   local keys=" ${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY} " m
   models_ok=""
   if [[ -z ${keys// /} && ${ADX_LLM_PROVIDER:-} != vertex ]]; then
-    warn "no model API keys and ADX_LLM_PROVIDER isn't vertex: the models aren't tried here (ADX's Models page tries them after the install)"
+    warn "no model API keys and ADX_LLM_PROVIDER isn't vertex: the models aren't tried here (the installation's Models page tries them after the install)"
     return
   fi
   if [[ -z ${keys// /} ]]; then
@@ -212,14 +219,14 @@ models() {
     return
   fi
   echo "Trying the models with the API keys (a lookup each, no tokens spent)" >&2
-  if [[ $keys == *" ANTHROPIC_API_KEY "* ]] && has_version adx-anthropic-api-key; then
+  if [[ $keys == *" ANTHROPIC_API_KEY "* ]] && has_version "$install_name-anthropic-api-key"; then
     for m in $CLAUDE_MODELS; do
-      judge Anthropic "$m" "$(key_header 'x-api-key: ' adx-anthropic-api-key | ask -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$m")" || break
+      judge Anthropic "$m" "$(key_header 'x-api-key: ' "$install_name-anthropic-api-key" | ask -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$m")" || break
     done
   fi
-  if [[ $keys == *" OPENAI_API_KEY "* ]] && has_version adx-openai-api-key; then
+  if [[ $keys == *" OPENAI_API_KEY "* ]] && has_version "$install_name-openai-api-key"; then
     for m in $GPT_MODELS; do
-      judge OpenAI "$m" "$(key_header 'Authorization: Bearer ' adx-openai-api-key | ask "https://api.openai.com/v1/models/$m")" || break
+      judge OpenAI "$m" "$(key_header 'Authorization: Bearer ' "$install_name-openai-api-key" | ask "https://api.openai.com/v1/models/$m")" || break
     done
   fi
   for m in $keys; do
@@ -228,14 +235,14 @@ models() {
 }
 
 secrets() {
-  echo "Checking ADX's secrets in $project" >&2
+  echo "Checking the installation's secrets in $project" >&2
   local s when set_list="" labelled client=""
   labelled=$(g secrets list --filter 'labels.adx-secret-source=provided' --format 'value(name.basename())' 2> /dev/null || true)
   if [[ -n $labelled ]]; then
     provided=()
     while read -r s; do provided+=("$s"); done <<< "$labelled" # bash 3.2 has no mapfile
   fi
-  for s in "${provided[@]}" adx-license-key; do
+  for s in "${provided[@]}" "$install_name-license-key"; do
     if unused_model_key "$(secret_env "$s")"; then ok "$s not read (ADX_MODEL_KEYS)"; continue; fi
     if [[ $s == "$embedding" ]]; then
       if has_version "$s"; then ok "$s set"; set_list+="$s; "; else warn "$s has no value: fill it only with separate_embedding_key"; fi
@@ -245,13 +252,13 @@ secrets() {
       when=$(g secrets versions list "$s" --filter 'state=ENABLED' --limit 1 --sort-by '~createTime' --format 'value(createTime)')
       ok "$s set $when"; set_list+="$s $when; "
       [[ $clients != *" $s "* ]] || client=$s
-    elif [[ $s == adx-license-key ]]; then
+    elif [[ $s == "$install_name-license-key" ]]; then
       fail "$s has no value: Dosu writes it (H3); ask Dosu"
     elif [[ $clients != *" $s "* ]]; then
       fail "$s has no value"
     fi
   done
-  [[ -n $client ]] || fail "adx-google-client-secret and adx-oidc-client-secret have no value: fill the one for your identity provider"
+  [[ -n $client || ${ADX_SIGN_IN-} == saml ]] || fail "$install_name-google-client-secret and $install_name-oidc-client-secret have no value: fill the one for your identity provider, or with a SAML provider run this with ADX_SIGN_IN=saml"
   if [[ -n $skip_models ]]; then models_ok="not tried (--skip-models)"; else models; fi
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << MSG
@@ -269,32 +276,35 @@ after() {
   local out tf
   tf=$(command -v tofu || command -v terraform) || { echo "tofu or terraform is required" >&2; exit 1; }
   out=$("$tf" -chdir="$bootstrap_dir" output -json bootstrap) || { echo "no bootstrap output in $bootstrap_dir" >&2; exit 1; }
-  printf '%s\n' "$out" > adx-bootstrap.json
-  ok "wrote adx-bootstrap.json (emails and names only)"
+  printf '%s\n' "$out" > dosu-bootstrap.json
+  ok "wrote dosu-bootstrap.json (emails and names only)"
 
-  local ns status sa annotated
+  # The SecretStore and ServiceAccounts are named after the bootstrap: adx
+  # for one from before the rename to Dosu, which outputs no name.
+  local ns status sa annotated store
   ns=$(jq -r '.gke.namespace' <<< "$out")
-  status=$(kubectl get secretstore -n "$ns" adx -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2> /dev/null || true)
+  store=$(jq -r '.gke.name // .name // "adx"' <<< "$out")
+  status=$(kubectl get secretstore -n "$ns" "$store" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2> /dev/null || true)
   # IAM can take a minute after the apply: InvalidProviderConfig, then Valid.
-  if [[ $status == True ]]; then ok "SecretStore adx is Valid"; else fail "SecretStore adx isn't Valid (give IAM a minute after the apply, then run this again): kubectl describe secretstore -n $ns adx"; fi
+  if [[ $status == True ]]; then ok "SecretStore $store is Valid"; else fail "SecretStore $store isn't Valid (give IAM a minute after the apply, then run this again): kubectl describe secretstore -n $ns $store"; fi
   for sa in seshi seshi-worker migrate secrets; do
-    annotated=$(kubectl get serviceaccount -n "$ns" "adx-$sa" -o jsonpath='{.metadata.annotations.iam\.gke\.io/gcp-service-account}' 2> /dev/null || true)
-    if [[ -n $annotated ]]; then ok "adx-$sa acts as $annotated"; else fail "ServiceAccount adx-$sa has no Workload Identity annotation"; fi
+    annotated=$(kubectl get serviceaccount -n "$ns" "$store-$sa" -o jsonpath='{.metadata.annotations.iam\.gke\.io/gcp-service-account}' 2> /dev/null || true)
+    if [[ -n $annotated ]]; then ok "$store-$sa acts as $annotated"; else fail "ServiceAccount $store-$sa has no Workload Identity annotation"; fi
   done
   local mode
-  mode=$({ kubectl get validatingadmissionpolicybinding -o json 2> /dev/null || echo '{"items":[]}'; } | jq -r '[.items[] | select(.metadata.name | startswith("adx")) | .spec.validationActions[]] | unique | join(",")')
+  mode=$({ kubectl get validatingadmissionpolicybinding -o json 2> /dev/null || echo '{"items":[]}'; } | jq -r --arg store "$store" '[.items[] | select(.metadata.name | startswith($store)) | .spec.validationActions[]] | unique | join(",")')
 
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << MSG
 H5: bootstrap done
 
-Attached: adx-bootstrap.json
+Attached: dosu-bootstrap.json
 manager_service_account: $(jq -r .manager_service_account <<< "$out")
 state_bucket: $(jq -r .state_bucket <<< "$out")
 project_number: $(jq -r .project_number <<< "$out")
 binauthz_service_agent: $(jq -r .binauthz_service_agent <<< "$out")
 Binary Authorization policy set by the bootstrap: $(jq -r 'if .binauthz_policy then "yes" else "no (ours kept)" end' <<< "$out")
-SecretStore adx: Valid
+SecretStore $store: Valid
 Admission policies: ${mode:-?}
 MSG
 }
@@ -305,13 +315,13 @@ case $mode in
 esac
 
 [[ -n $domain ]] || { echo "--domain is required" >&2; exit 1; }
-echo "Checking $cluster in $project/$location for ADX" >&2
+echo "Checking $cluster in $project/$location for Dosu" >&2
 
 region=$location
 [[ $location =~ -[a-z]$ ]] && region=${location%-*}
 
 version=$(c .currentMasterVersion)
-if [[ $(printf '%s\n1.35\n' "${version%%-*}" | sort -V | head -1) == 1.35 ]]; then ok "Kubernetes $version"; else fail "Kubernetes $version: ADX needs 1.35 or later"; fi
+if [[ $(printf '%s\n1.35\n' "${version%%-*}" | sort -V | head -1) == 1.35 ]]; then ok "Kubernetes $version"; else fail "Kubernetes $version: Dosu needs 1.35 or later"; fi
 
 autopilot=$(c '.autopilot.enabled // false')
 if [[ $autopilot == true ]]; then ok "Autopilot"; else ok "Standard"; fi
@@ -337,7 +347,7 @@ else
   [[ $node_sas == default ]] && node_sas="$number-compute@developer.gserviceaccount.com"
   autoscaled=1
 fi
-ok "the nodes run as $node_sas (they need to pull ADX's image: the bootstrap's node_service_account)"
+ok "the nodes run as $node_sas (they need to pull the installation's image: the bootstrap's node_service_account)"
 
 nodes=$(kubectl get nodes -o json 2> /dev/null || echo '{"items":[]}')
 archs=$(jq -r '[.items[].metadata.labels["kubernetes.io/arch"]] | unique | join(", ")' <<< "$nodes")
@@ -351,7 +361,7 @@ else
   warn "no node with 4 vCPU or more: seshi-worker (3 vCPU, 8 GiB) will stay Pending. On GKE an e2-standard-4 or t2a-standard-4 may not fit it (DaemonSets take about 0.5 vCPU): use 8 vCPU"
 fi
 
-# Room for ADX: what its pods request at their minimum replicas (the chart's
+# Room for Dosu: what its pods request at their minimum replicas (the chart's
 # defaults: gateway 2 x 0.1, api 1, worker 2, dashboard 0.5, auth 0.25,
 # seshi-api 2 and seshi-worker 3 vCPU), and a job's 0.5, against what the
 # Ready, schedulable nodes have left after the pods already on them.
@@ -360,7 +370,7 @@ pods=$(kubectl get pods -A --field-selector=status.phase!=Succeeded,status.phase
   warn "can't list the pods: the free capacity below counts none already running"
   pods='{"items":[]}'
 }
-read -r free_cpu free_mem free_nodes tainted < <(jq -rs '
+read -r free_cpu free_mem free_nodes tainted < <(jq -rs --arg ns "$install_name" '
   def cpu: if . == null then 0 elif endswith("m") then rtrimstr("m") | tonumber else tonumber * 1000 end;
   def mem: if . == null then 0 else capture("^(?<n>[0-9.e+]+)(?<u>[A-Za-z]*)$") as $q
     | ($q.n | tonumber) * ({"": 1, Ki: 1024, Mi: 1048576, Gi: 1073741824, Ti: 1099511627776, k: 1e3, M: 1e6, G: 1e9, T: 1e12}[$q.u] // 1) / 1048576 end;
@@ -368,7 +378,7 @@ read -r free_cpu free_mem free_nodes tainted < <(jq -rs '
       and any(.status.conditions[]?; .type == "Ready" and .status == "True")
       and all(.spec.taints[]?; .effect != "NoSchedule" and .effect != "NoExecute")))) as $nodes
   | ($nodes | map(.metadata.name)) as $names
-  | (.[1].items | map(select(.metadata.namespace != "adx" and (.spec.nodeName as $n | $names | index($n))))
+  | (.[1].items | map(select(.metadata.namespace != $ns and (.spec.nodeName as $n | $names | index($n))))
       | map(.spec.containers[].resources.requests // {})) as $used
   | [(($nodes | map(.status.allocatable.cpu | cpu) | add // 0) - ($used | map(.cpu | cpu) | add // 0) | floor),
      (($nodes | map(.status.allocatable.memory | mem) | add // 0) - ($used | map(.memory | mem) | add // 0) | floor),
@@ -377,15 +387,15 @@ read -r free_cpu free_mem free_nodes tainted < <(jq -rs '
 free_cpu=${free_cpu:-0} free_mem=${free_mem:-0} free_nodes=${free_nodes:-0} tainted=${tainted:-0}
 free="$(awk -v c="$free_cpu" -v m="$free_mem" 'BEGIN { printf "%.1f vCPU and %.1f GiB", c / 1000, m / 1024 }') free on $free_nodes node(s)"
 if ((free_cpu >= need_cpu && free_mem >= need_mem)); then
-  ok "room for ADX: $free (it requests about 9.5 vCPU and 21 GiB)"
+  ok "room for Dosu: $free (it requests about 9.5 vCPU and 21 GiB)"
 elif [[ $autopilot == true ]]; then
-  ok "$free: Autopilot adds nodes as ADX's pods ask (about 9.5 vCPU and 21 GiB)"
+  ok "$free: Autopilot adds nodes as the installation's pods ask (about 9.5 vCPU and 21 GiB)"
 elif ((autoscaled > 0)); then
-  warn "$free, and ADX requests about 9.5 vCPU and 21 GiB: the first install waits on the autoscaler, and Argo CD shows it Progressing or Degraded meanwhile. To skip the wait, raise the pool's minimum: gcloud container clusters update $cluster --location $location --node-pool POOL --enable-autoscaling --min-nodes N"
+  warn "$free, and Dosu requests about 9.5 vCPU and 21 GiB: the first install waits on the autoscaler, and Argo CD shows it Progressing or Degraded meanwhile. To skip the wait, raise the pool's minimum: gcloud container clusters update $cluster --location $location --node-pool POOL --enable-autoscaling --min-nodes N"
 elif ((tainted > 0)); then
-  warn "$free, not counting $tainted tainted node(s) (GKE taints Arm nodes kubernetes.io/arch): ADX requests about 9.5 vCPU and 21 GiB, so give its pods tolerations (the chart's tolerations) for those nodes, or add untainted ones"
+  warn "$free, not counting $tainted tainted node(s) (GKE taints Arm nodes kubernetes.io/arch): Dosu requests about 9.5 vCPU and 21 GiB, so give its pods tolerations (the chart's tolerations) for those nodes, or add untainted ones"
 else
-  fail "$free, and ADX requests about 9.5 vCPU and 21 GiB: its pods would stay Pending. Add nodes, or turn on the pool's autoscaler"
+  fail "$free, and Dosu requests about 9.5 vCPU and 21 GiB: its pods would stay Pending. Add nodes, or turn on the pool's autoscaler"
 fi
 
 if kubectl get crd secretstores.external-secrets.io > /dev/null 2>&1; then
@@ -445,7 +455,7 @@ others=$(g container clusters list --format 'value(name)' | grep -vx "$cluster" 
 if [[ -z $others ]]; then
   ok "the only cluster in $project"
 else
-  warn "other clusters in $project ($others) share its Workload Identity pool: none may make a namespace named adx"
+  warn "other clusters in $project ($others) share its Workload Identity pool: none may make a namespace named $install_name"
 fi
 
 binauthz_mode=$(c '.binaryAuthorization.evaluationMode // "DISABLED"')
@@ -455,7 +465,7 @@ if [[ -z $policy ]]; then
 elif grep -qE 'clusterAdmissionRules|kubernetesNamespaceAdmissionRules|kubernetesServiceAccountAdmissionRules|istioServiceIdentityAdmissionRules' <<< "$policy" \
   || ! grep -q 'evaluationMode: ALWAYS_ALLOW' <<< "$policy"; then
   project_policy="custom"
-  warn "$project has a Binary Authorization policy of its own: adx-gke-customer replaces it whole unless you set binauthz_policy = false"
+  warn "$project has a Binary Authorization policy of its own: dosu-gke-customer replaces it whole unless you set binauthz_policy = false"
 else
   project_policy="default"
 fi
@@ -466,7 +476,7 @@ drs=$(g resource-manager org-policies describe iam.allowedPolicyMemberDomains --
 
 case $dns in
   zone:* | delegate) ;;
-  dosu) ok "ADX's domain $domain is Dosu's: Dosu makes its zone here and delegates to it" ;;
+  dosu) ok "The installation's domain $domain is Dosu's: Dosu makes its zone here and delegates to it" ;;
   *) fail "--dns must be zone:MANAGED_ZONE, delegate or dosu, not $dns" ;;
 esac
 if [[ $dns == zone:* ]]; then
@@ -481,7 +491,7 @@ sign_in="https://accounts.google.com https://oauth2.googleapis.com"
 [[ -z $sign_in_host ]] || sign_in="https://$sign_in_host"
 # The pod's shell expands $u, not this one.
 # shellcheck disable=SC2016
-egress=$(kubectl run "adx-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
+egress=$(kubectl run "dosu-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
   --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com '"$sign_in"' https://secretmanager.googleapis.com https://ghcr.io/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || true; done"]}]}}' 2> /dev/null || true)
 blocked=""
 while read -r url code; do
@@ -504,7 +514,7 @@ fi
 ((failed == 0)) || echo "Fix the failures above, then run this again." >&2
 
 cat << MSG
-H2: environment report for ADX on GKE
+H2: environment report for Dosu on GKE
 
 GCP project ID: $project
 Project number: $number
@@ -514,7 +524,7 @@ Cluster location: $location
 Mode: $([[ $autopilot == true ]] && echo Autopilot || echo Standard)
 Kubernetes version: $version
 Node architectures: ${archs:-?}
-Free capacity now: $free (ADX requests about 9.5 vCPU and 21 GiB)
+Free capacity now: $free (Dosu requests about 9.5 vCPU and 21 GiB)
 Node service account(s): $node_sas
 Gateway API: $channel
 External Secrets Operator version: ${eso:-?}
@@ -523,7 +533,7 @@ Control plane endpoint: $endpoint
 Network: $network_id
 Private services access: $psa
 Binary Authorization: cluster $binauthz_mode, project policy $project_policy
-ADX's domain: $domain
+Domain: $domain
 DNS plan: $dns
 $([[ -n $sign_in_host ]] && echo "Sign-in host: $sign_in_host" || echo "Google Workspace domain(s): ${workspace:-?}")
 Alert emails: ${alerts:-?}

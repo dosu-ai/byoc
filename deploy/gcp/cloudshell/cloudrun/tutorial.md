@@ -2,9 +2,9 @@
 
 <walkthrough-tutorial-duration duration="20"></walkthrough-tutorial-duration>
 
-This applies `adx-gcp-bootstrap`, your side of your Dosu installation on Cloud
+This applies `dosu-gcp-bootstrap`, your side of your Dosu installation on Cloud
 Run, in a project dedicated to it, with **your own credentials**. It creates
-the service account the Dosu team deploys through (`adx-manager`), the
+the service account the Dosu team deploys through (`dosu-manager`), the
 accounts the installation's workloads run as, the image signature policy, and
 the bucket for Dosu's state. Nothing here runs as Dosu, and nothing here is
 secret.
@@ -12,8 +12,8 @@ secret.
 You need Dosu's kickoff message (H1) at hand, and Owner on the project, plus
 `roles/orgpolicy.policyAdmin` on it.
 
-What `adx-manager` may and may not do is in
-`../../modules/adx-gcp-bootstrap/README.md`, beside this file, at the
+What `dosu-manager` may and may not do is in
+`../../modules/dosu-gcp-bootstrap/README.md`, beside this file, at the
 release Cloud Shell cloned. Give it to whoever reviews the change.
 
 Click **Start**.
@@ -126,12 +126,12 @@ cat h5.txt
 
 If you checked the image's signature (your guide's step 4), add
 `Image signature: verified for sha256:…`. Then send `h5.txt` and
-`adx-bootstrap.json` to Dosu. Download them first if this environment is
+`dosu-bootstrap.json` to Dosu. Download them first if this environment is
 temporary:
 
 ```sh
 cloudshell download h5.txt
-cloudshell download adx-bootstrap.json
+cloudshell download dosu-bootstrap.json
 ```
 
 ## Done

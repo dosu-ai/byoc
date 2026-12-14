@@ -1,0 +1,48 @@
+{{- $c := dict "ctx" . "component" "worker" "sa" (printf "%s-worker" .Values.name) -}}
+# The DBOS worker: ingest, the schedules and every background job. One at a
+# time, and the old one stops before the new one starts (Recreate): a second
+# worker would not pick up what a stopped one left.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Values.name }}-worker
+  labels:
+    {{- include "adx.componentLabels" $c | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "adx.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "adx.componentLabels" $c | nindent 8 }}
+        {{- if .Values.llm.azureWorkloadIdentity }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "adx.podCommon" $c | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - {{ include "adx.containerHead" $c | nindent 10 | trim }}
+          env:
+            {{- include "adx.backendEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        {{- include "adx.dataVolume" . | nindent 8 }}

@@ -2,4 +2,4 @@ terraform.tfvars
 .terraform/
 *.out
 h*.txt
-adx-bootstrap.json
+dosu-bootstrap.json

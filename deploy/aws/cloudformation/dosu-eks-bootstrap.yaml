@@ -1,0 +1,1193 @@
+# Dosu on EKS, your side in AWS, as CloudFormation. Generated from
+# deploy/aws/modules/dosu-aws-bootstrap (runtime = "eks") by generate.py,
+# which CI runs to check the two still match: don't edit it by hand.
+# README.md beside it says how to deploy it.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Dosu on EKS, your side in AWS: dosu-manager, its access entry, the workloads'' roles, the secrets,
+  Dosu''s state bucket.'
+Parameters:
+  DosuRoleArn:
+    Type: String
+    Description: Dosu's control-plane role (from Dosu).
+    AllowedPattern: ^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$
+  ExternalId:
+    Type: String
+    Description: Your external ID (from Dosu).
+    AllowedPattern: ^[A-Za-z0-9+=,.@:/_-]{16,1224}$
+  ClusterName:
+    Type: String
+    Description: Your EKS cluster, in this account and region.
+    AllowedPattern: ^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$
+  OidcProviderArn:
+    Type: String
+    Description: The cluster's IAM OIDC provider.
+    AllowedPattern: ^arn:aws[a-z-]*:iam::[0-9]{12}:oidc-provider/.+$
+  Domain:
+    Type: String
+    Description: The installation's domain. dosu-manager may change Route 53 records for it and the names under
+      it only.
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ''
+    Description: A permissions boundary for every role, if your organization requires one.
+  DosuAccess:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: 'false: Dosu can no longer assume dosu-manager. The installation keeps running.'
+Conditions:
+  HasBoundary:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: PermissionsBoundaryArn
+      - ''
+  DosuAccess:
+    Fn::Equals:
+    - Ref: DosuAccess
+    - 'true'
+Resources:
+  ManagerAccessEntry:
+    Type: AWS::EKS::AccessEntry
+    Properties:
+      ClusterName:
+        Ref: ClusterName
+      PrincipalArn:
+        Fn::GetAtt: [ManagerRole, Arn]
+      Type: STANDARD
+      Username: dosu-manager:{{SessionName}}
+      KubernetesGroups: ['dosu:manager']
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  ManagerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-manager
+      Description: Dosu manages the installation's infrastructure as this role. Created by dosu-aws-bootstrap.
+      MaxSessionDuration: 3600
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Dosu
+          Effect:
+            Fn::If: [DosuAccess, Allow, Deny]
+          Principal:
+            AWS:
+              Ref: DosuRoleArn
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              sts:ExternalId:
+                Ref: ExternalId
+        - Sid: DosuSourceIdentity
+          Effect:
+            Fn::If: [DosuAccess, Allow, Deny]
+          Principal:
+            AWS:
+              Ref: DosuRoleArn
+          Action: sts:SetSourceIdentity
+      ManagedPolicyArns:
+      - Ref: PolicyDosuManagerAccess
+      - Ref: PolicyDosuManagerCompute
+      - Ref: PolicyDosuManagerData
+      - Ref: PolicyDosuManagerNetwork
+      - Ref: PolicyDosuManagerObservability
+      - Ref: PolicyDosuManagerStorage
+      - Ref: PolicyDosuManagerGuardrailsControl
+      - Ref: PolicyDosuManagerGuardrailsData
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  PodIdentityDosuMigrate:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName:
+        Ref: ClusterName
+      Namespace: dosu
+      ServiceAccount: dosu-migrate
+      RoleArn:
+        Fn::GetAtt: [RoleDosuMigrate, Arn]
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  PodIdentityDosuSeshi:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName:
+        Ref: ClusterName
+      Namespace: dosu
+      ServiceAccount: dosu-seshi
+      RoleArn:
+        Fn::GetAtt: [RoleDosuSeshi, Arn]
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  PodIdentityDosuSeshiWorker:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName:
+        Ref: ClusterName
+      Namespace: dosu
+      ServiceAccount: dosu-seshi-worker
+      RoleArn:
+        Fn::GetAtt: [RoleDosuSeshiWorker, Arn]
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  PolicyDosuManagerAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-access
+      Description: 'What Dosu may do to run the installation: access. Created by dosu-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: ReadAdxRoles
+          Effect: Allow
+          Action: ['iam:GetRole', 'iam:ListRolePolicies', 'iam:ListAttachedRolePolicies', 'iam:GetRolePolicy']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-*
+        - Sid: AcmKeyGrants
+          Effect: Allow
+          Action: ['kms:CreateGrant', 'kms:DescribeKey']
+          Resource: '*'
+          Condition:
+            Bool:
+              kms:GrantIsForAWSResource: 'true'
+            StringEquals:
+              kms:ViaService:
+                Fn::Sub: acm.${AWS::Region}.amazonaws.com
+        - Sid: ServiceLinkedRoles
+          Effect: Allow
+          Action: ['iam:CreateServiceLinkedRole']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              iam:AWSServiceName: [rds.amazonaws.com]
+  PolicyDosuManagerCompute:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-compute
+      Description: 'What Dosu may do to run the installation: compute. Created by dosu-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Cluster
+          Effect: Allow
+          Action: ['eks:DescribeCluster']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+  PolicyDosuManagerData:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-data
+      Description: 'What Dosu may do to run the installation: data. Created by dosu-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: DescribeDatabases
+          Effect: Allow
+          Action: ['rds:Describe*', 'rds:ListTagsForResource']
+          Resource: '*'
+        - Sid: CreateDatabases
+          Effect: Allow
+          Action: ['rds:CreateDBInstance', 'rds:CreateDBSubnetGroup', 'rds:CreateDBParameterGroup', 'rds:AddTagsToResource']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              aws:RequestTag/managed-by: adx
+        - Sid: AdxDatabases
+          Effect: Allow
+          Action: ['rds:*']
+          Resource: '*'
+          Condition:
+            ForAllValues:StringNotEquals:
+              aws:TagKeys: [managed-by]
+            StringEquals:
+              aws:ResourceTag/managed-by: adx
+  PolicyDosuManagerGuardrailsControl:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-guardrails-control
+      Description: 'What Dosu must never do in this account: control. Created by dosu-aws-bootstrap; see guardrails.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: NoIam
+          Effect: Deny
+          Action: ['iam:CreateRole', 'iam:CreateUser', 'iam:CreateGroup', 'iam:CreateAccessKey', 'iam:CreateLoginProfile',
+            'iam:CreatePolicy*', 'iam:CreateInstanceProfile', 'iam:CreateOpenIDConnectProvider', 'iam:CreateSAMLProvider',
+            'iam:CreateServiceSpecificCredential', 'iam:Put*', 'iam:Attach*', 'iam:Detach*', 'iam:Update*', 'iam:Add*',
+            'iam:Remove*', 'iam:SetDefaultPolicyVersion', 'iam:Tag*', 'iam:Untag*', 'iam:Upload*', 'iam:DeleteRole*',
+            'iam:DeletePolicy*', 'iam:DeleteUser*', 'iam:DeleteAccessKey', 'sts:AssumeRole', 'sts:AssumeRoleWithSAML',
+            'sts:AssumeRoleWithWebIdentity', 'sts:GetFederationToken']
+          Resource: '*'
+        - Sid: NoKeyAdministration
+          Effect: Deny
+          Action: ['kms:CreateKey', 'kms:PutKeyPolicy', 'kms:ScheduleKeyDeletion', 'kms:DisableKey', 'kms:DisableKeyRotation',
+            'kms:ImportKeyMaterial', 'kms:DeleteImportedKeyMaterial', 'kms:ReplicateKey', 'kms:UpdatePrimaryRegion']
+          Resource: '*'
+        - Sid: NoDirectKeyUse
+          Effect: Deny
+          Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:CreateGrant']
+          Resource: '*'
+          Condition:
+            StringNotEquals:
+              kms:ViaService:
+              - Fn::Sub: s3.${AWS::Region}.amazonaws.com
+              - Fn::Sub: rds.${AWS::Region}.amazonaws.com
+              - Fn::Sub: elasticfilesystem.${AWS::Region}.amazonaws.com
+              - Fn::Sub: acm.${AWS::Region}.amazonaws.com
+              - Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+        - Sid: KeyThroughSecretsManagerForLicenseOnly
+          Effect: Deny
+          Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:CreateGrant']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              kms:ViaService:
+                Fn::Sub: secretsmanager.${AWS::Region}.amazonaws.com
+            StringNotEquals:
+              kms:EncryptionContext:SecretARN:
+                Ref: SecretDosuLicenseKey
+        - Sid: NoShells
+          Effect: Deny
+          Action: ['ecs:ExecuteCommand', 'ssm:StartSession', 'ssm:SendCommand', 'ssmmessages:*', 'ec2-instance-connect:*',
+            'ec2:RunInstances', 'ec2:StartInstances', 'ec2:CreateFleet', 'ec2:RequestSpot*', 'ec2:GetPasswordData',
+            'ec2:GetConsoleOutput', 'ec2:GetConsoleScreenshot']
+          Resource: '*'
+        - Sid: NoNetworkLinks
+          Effect: Deny
+          Action: ['ec2:*VpcPeeringConnection*', 'ec2:*TransitGateway*', 'ec2:*VpnConnection*', 'ec2:*VpnGateway*',
+            'ec2:*CustomerGateway*', 'ec2:*ClientVpn*', 'ec2:*TrafficMirror*', 'ec2:*NetworkInterfacePermission*',
+            'ec2:CreateSnapshot*', 'ec2:ModifySnapshotAttribute', 'ec2:CreateImage', 'ec2:ModifyImageAttribute',
+            'ec2:CreateInstanceExportTask', 'ram:*']
+          Resource: '*'
+        - Sid: NoClusterAccess
+          Effect: Deny
+          Action: ['eks:CreateAccessEntry', 'eks:UpdateAccessEntry', 'eks:DeleteAccessEntry', 'eks:AssociateAccessPolicy',
+            'eks:DisassociateAccessPolicy', 'eks:*PodIdentityAssociation*', 'eks:AssociateIdentityProviderConfig',
+            'eks:AssociateEncryptionConfig', 'eks:UpdateClusterConfig', 'eks:UpdateClusterVersion', 'eks:CreateCluster',
+            'eks:DeleteCluster', 'eks:*Nodegroup*', 'eks:*Addon*', 'eks:*FargateProfile*', 'eks:*Capability*']
+          Resource: '*'
+        - Sid: NoAuditOrAccountChanges
+          Effect: Deny
+          Action: ['cloudtrail:StopLogging', 'cloudtrail:DeleteTrail', 'cloudtrail:UpdateTrail', 'cloudtrail:PutEventSelectors',
+            'cloudtrail:DeleteEventDataStore', 'cloudtrail:StopEventDataStoreIngestion', 'cloudtrail:UpdateEventDataStore',
+            'config:Delete*', 'config:Stop*', 'guardduty:Delete*', 'guardduty:Disable*', 'guardduty:Update*', 'organizations:*',
+            'account:*', 'acm:ExportCertificate', 'lambda:AddPermission', 'lambda:*FunctionUrl*', 'wafv2:PutPermissionPolicy']
+          Resource: '*'
+        - Sid: OnlyAdxRegion
+          Effect: Deny
+          NotAction: ['iam:*', 'sts:*', 'route53:*', 'support:*', 'health:*']
+          Resource: '*'
+          Condition:
+            StringNotEquals:
+              aws:RequestedRegion:
+                Fn::Sub: ${AWS::Region}
+  PolicyDosuManagerGuardrailsData:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-guardrails-data
+      Description: 'What Dosu must never do in this account: data. Created by dosu-aws-bootstrap; see guardrails.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: NoObjects
+          Effect: Deny
+          Action: ['s3:GetObject*', 's3:PutObject*', 's3:DeleteObject*', 's3:RestoreObject', 's3:ReplicateObject',
+            's3:ReplicateDelete', 's3:ReplicateTags', 's3:ObjectOwnerOverrideToBucketOwner', 's3:BypassGovernanceRetention']
+          NotResource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+        - Sid: NoBucketAccess
+          Effect: Deny
+          Action: ['s3:PutBucketPolicy', 's3:DeleteBucketPolicy', 's3:PutBucketAcl', 's3:PutAccountPublicAccessBlock',
+            's3:PutAccessPointPolicy*', 's3:PutAccessPointPublicAccessBlock', 's3:CreateAccessPoint*', 's3:CreateAccessGrant*',
+            's3:PutMultiRegionAccessPointPolicy', 's3:PutReplicationConfiguration', 's3:PutInventoryConfiguration',
+            's3:PutBucketNotification', 's3:CreateJob']
+          Resource: '*'
+        - Sid: NoSecretValues
+          Effect: Deny
+          Action: ['secretsmanager:GetSecretValue', 'secretsmanager:BatchGetSecretValue', 'secretsmanager:UpdateSecret',
+            'secretsmanager:UpdateSecretVersionStage', 'secretsmanager:CreateSecret', 'secretsmanager:DeleteSecret',
+            'secretsmanager:RestoreSecret', 'secretsmanager:RotateSecret', 'secretsmanager:CancelRotateSecret',
+            'secretsmanager:PutResourcePolicy', 'secretsmanager:DeleteResourcePolicy', 'secretsmanager:ReplicateSecretToRegions',
+            'secretsmanager:AcceptCrossAccountReplication', 'secretsmanager:AssociateCrossAccountReplica']
+          Resource: '*'
+        - Sid: NoSecretWrites
+          Effect: Deny
+          Action: ['secretsmanager:PutSecretValue']
+          NotResource:
+          - Ref: SecretDosuLicenseKey
+        - Sid: NoDatabaseContents
+          Effect: Deny
+          Action: ['rds-db:connect', 'rds-data:*', 'rds:StartExportTask', 'rds:ModifyDBSnapshotAttribute', 'rds:ModifyDBClusterSnapshotAttribute',
+            'rds:CreateIntegration', 'rds:EnableHttpEndpoint', 'rds:DownloadDBLogFilePortion', 'rds:DownloadCompleteDBLogFile']
+          Resource: '*'
+        - Sid: NoFileSystemContents
+          Effect: Deny
+          Action: ['elasticfilesystem:ClientMount', 'elasticfilesystem:ClientWrite', 'elasticfilesystem:ClientRootAccess',
+            'elasticfilesystem:PutFileSystemPolicy', 'elasticfilesystem:DeleteFileSystemPolicy']
+          Resource: '*'
+        - Sid: NoLogReads
+          Effect: Deny
+          Action: ['logs:GetLogEvents', 'logs:FilterLogEvents', 'logs:StartQuery', 'logs:GetQueryResults', 'logs:GetLogRecord']
+          Resource: '*'
+        - Sid: NoLogContents
+          Effect: Deny
+          Action: ['logs:StartLiveTail', 'logs:Unmask', 'logs:CreateExportTask', 'logs:PutSubscriptionFilter', 'logs:PutDestination*',
+            'logs:PutDelivery*', 'logs:CreateDelivery', 'logs:PutResourcePolicy', 'logs:PutAccountPolicy', 'logs:PutDataProtectionPolicy',
+            'logs:DeleteDataProtectionPolicy']
+          Resource: '*'
+  PolicyDosuManagerNetwork:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-network
+      Description: 'What Dosu may do to run the installation: network. Created by dosu-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: DescribeNetwork
+          Effect: Allow
+          Action: ['ec2:Describe*', 'ec2:GetSecurityGroupsForVpc']
+          Resource: '*'
+        - Sid: CreateSecurityGroup
+          Effect: Allow
+          Action: ['ec2:CreateSecurityGroup']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+          Condition:
+            StringEquals:
+              aws:RequestTag/managed-by: adx
+        - Sid: CreateSecurityGroupInVpc
+          Effect: Allow
+          Action: ['ec2:CreateSecurityGroup']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*
+        - Sid: TagNewSecurityGroup
+          Effect: Allow
+          Action: ['ec2:CreateTags']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+          Condition:
+            StringEquals:
+              ec2:CreateAction: CreateSecurityGroup
+        - Sid: AdxSecurityGroups
+          Effect: Allow
+          Action: ['ec2:DeleteSecurityGroup', 'ec2:AuthorizeSecurityGroupIngress', 'ec2:AuthorizeSecurityGroupEgress',
+            'ec2:RevokeSecurityGroupIngress', 'ec2:RevokeSecurityGroupEgress', 'ec2:ModifySecurityGroupRules', 'ec2:UpdateSecurityGroupRuleDescriptionsIngress',
+            'ec2:UpdateSecurityGroupRuleDescriptionsEgress']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+          Condition:
+            StringEquals:
+              aws:ResourceTag/managed-by: adx
+        - Sid: SecurityGroupRules
+          Effect: Allow
+          Action: ['ec2:AuthorizeSecurityGroupIngress', 'ec2:AuthorizeSecurityGroupEgress']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group-rule/*
+        - Sid: RetagAdxSecurityGroups
+          Effect: Allow
+          Action: ['ec2:CreateTags', 'ec2:DeleteTags']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*
+          Condition:
+            ForAllValues:StringNotEquals:
+              aws:TagKeys: [managed-by]
+            StringEquals:
+              aws:ResourceTag/managed-by: adx
+        - Sid: ReadLoadBalancers
+          Effect: Allow
+          Action: ['elasticloadbalancing:Describe*', 'acm:Describe*', 'acm:List*', 'acm:GetCertificate']
+          Resource: '*'
+        - Sid: RequestCertificate
+          Effect: Allow
+          Action: ['acm:RequestCertificate', 'acm:AddTagsToCertificate']
+          Resource: '*'
+          Condition:
+            StringEquals:
+              aws:RequestTag/managed-by: adx
+        - Sid: AdxCertificates
+          Effect: Allow
+          Action: ['acm:DeleteCertificate', 'acm:AddTagsToCertificate', 'acm:RemoveTagsFromCertificate', 'acm:UpdateCertificateOptions',
+            'acm:RenewCertificate']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:acm:${AWS::Region}:${AWS::AccountId}:certificate/*
+          Condition:
+            ForAllValues:StringNotEquals:
+              aws:TagKeys: [managed-by]
+            StringEquals:
+              aws:ResourceTag/managed-by: adx
+        - Sid: Dns
+          Effect: Allow
+          Action: ['route53:Get*', 'route53:List*', 'route53:CreateHostedZone', 'route53:DeleteHostedZone', 'route53:ChangeTagsForResource',
+            'route53:AssociateVPCWithHostedZone', 'route53:DisassociateVPCFromHostedZone']
+          Resource: '*'
+        - Sid: DnsRecords
+          Effect: Allow
+          Action: ['route53:ChangeResourceRecordSets']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:route53:::hostedzone/*
+          Condition:
+            ForAllValues:StringLike:
+              route53:ChangeResourceRecordSetsNormalizedRecordNames:
+              - Ref: Domain
+              - Fn::Sub: '*.${Domain}'
+  PolicyDosuManagerObservability:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-observability
+      Description: 'What Dosu may do to run the installation: observability. Created by dosu-aws-bootstrap; see
+        permissions.tf there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: LogGroups
+          Effect: Allow
+          Action: ['logs:CreateLogGroup', 'logs:DeleteLogGroup', 'logs:PutRetentionPolicy', 'logs:DeleteRetentionPolicy',
+            'logs:PutMetricFilter', 'logs:DeleteMetricFilter', 'logs:TagResource', 'logs:UntagResource', 'logs:ListTagsForResource',
+            'logs:TagLogGroup', 'logs:UntagLogGroup', 'logs:ListTagsLogGroup', 'logs:AssociateKmsKey', 'logs:DisassociateKmsKey']
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/dosu*
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/dosu-*
+          - Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/ecs/containerinsights/dosu/*
+        - Sid: DescribeLogs
+          Effect: Allow
+          Action: ['logs:DescribeLogGroups', 'logs:DescribeMetricFilters']
+          Resource: '*'
+        - Sid: Metrics
+          Effect: Allow
+          Action: ['cloudwatch:*Alarm*', 'cloudwatch:*Dashboard*', 'cloudwatch:*AnomalyDetector*', 'cloudwatch:Describe*',
+            'cloudwatch:GetMetric*', 'cloudwatch:ListMetrics', 'cloudwatch:TagResource', 'cloudwatch:UntagResource',
+            'cloudwatch:ListTagsForResource']
+          Resource: '*'
+        - Sid: AlarmTopic
+          Effect: Allow
+          Action: ['sns:CreateTopic', 'sns:DeleteTopic', 'sns:GetTopicAttributes', 'sns:SetTopicAttributes', 'sns:Subscribe',
+            'sns:Unsubscribe', 'sns:GetSubscriptionAttributes', 'sns:SetSubscriptionAttributes', 'sns:ListSubscriptionsByTopic',
+            'sns:TagResource', 'sns:UntagResource', 'sns:ListTagsForResource']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:dosu-*
+        - Sid: ListTopics
+          Effect: Allow
+          Action: ['sns:ListTopics']
+          Resource: '*'
+  PolicyDosuManagerStorage:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: dosu-manager-storage
+      Description: 'What Dosu may do to run the installation: storage. Created by dosu-aws-bootstrap; see permissions.tf
+        there.'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: Buckets
+          Effect: Allow
+          Action: ['s3:CreateBucket', 's3:DeleteBucket', 's3:ListBucket', 's3:Get*', 's3:Put*']
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-tofu-state-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-sessions-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-*
+        - Sid: ListBuckets
+          Effect: Allow
+          Action: ['s3:ListAllMyBuckets', 's3:GetAccountPublicAccessBlock']
+          Resource: '*'
+        - Sid: State
+          Effect: Allow
+          Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:s3:::dosu-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+        - Sid: SecretsMetadata
+          Effect: Allow
+          Action: ['secretsmanager:DescribeSecret', 'secretsmanager:ListSecretVersionIds', 'secretsmanager:GetResourcePolicy']
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:dosu-*
+        - Sid: ListSecrets
+          Effect: Allow
+          Action: ['secretsmanager:ListSecrets']
+          Resource: '*'
+        - Sid: WriteLicenseKey
+          Effect: Allow
+          Action: ['secretsmanager:PutSecretValue']
+          Resource:
+            Ref: SecretDosuLicenseKey
+  RoleDosuMigrate:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-migrate
+      Description: 'Dosu migrate and first-run jobs: what its code runs as. Created by dosu-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: PodIdentity
+          Effect: Allow
+          Principal:
+            Service: pods.eks.amazonaws.com
+          Action: ['sts:AssumeRole', 'sts:TagSession']
+          Condition:
+            ArnEquals:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+            StringEquals:
+              aws:RequestTag/eks-cluster-arn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+              aws:RequestTag/kubernetes-namespace: dosu
+              aws:RequestTag/kubernetes-service-account: dosu-migrate
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+      Policies:
+      - PolicyName: dosu
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Secrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue', 'secretsmanager:DescribeSecret']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:dosu-*
+          - Sid: DatabaseInit
+            Effect: Allow
+            Action: ['rds:ModifyDBInstance', 'rds:DescribeDBInstances']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:dosu-postgres
+  RoleDosuSecrets:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-secrets
+      Description: The External Secrets Operator reads the installation's secrets as this role, into its namespace.
+        Created by dosu-aws-bootstrap.
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Fn::Sub:
+        - '{"Statement":[{"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"${OidcIssuer}:aud":"sts.amazonaws.com","${OidcIssuer}:sub":"system:serviceaccount:dosu:dosu-secrets"}},"Effect":"Allow","Principal":{"Federated":"${OidcProviderArn}"},"Sid":"ExternalSecretsIrsa"}],"Version":"2012-10-17"}'
+        - OidcIssuer:
+            Fn::Select:
+            - 1
+            - Fn::Split:
+              - oidc-provider/
+              - Ref: OidcProviderArn
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+      MaxSessionDuration: 3600
+      Policies:
+      - PolicyName: dosu
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: ReadSecrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue', 'secretsmanager:DescribeSecret']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:dosu-*
+  RoleDosuSeshi:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-seshi
+      Description: 'Dosu seshi: what its code runs as. Created by dosu-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: PodIdentity
+          Effect: Allow
+          Principal:
+            Service: pods.eks.amazonaws.com
+          Action: ['sts:AssumeRole', 'sts:TagSession']
+          Condition:
+            ArnEquals:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+            StringEquals:
+              aws:RequestTag/eks-cluster-arn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+              aws:RequestTag/kubernetes-namespace: dosu
+              aws:RequestTag/kubernetes-service-account: dosu-seshi
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+      Policies:
+      - PolicyName: dosu
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: Secrets
+            Effect: Allow
+            Action: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue', 'secretsmanager:DescribeSecret']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:dosu-seshi-*
+          - Sid: SessionBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-sessions-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SessionObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-sessions-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: AssumeSeshiSql
+            Effect: Allow
+            Action: ['sts:AssumeRole', 'sts:TagSession']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-seshi-sql
+  RoleDosuSeshiSql:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-seshi-sql
+      Description: Read-only role for seshi DuckDB SQL over the search bucket. Assumed by dosu-seshi only. Created
+        by dosu-aws-bootstrap.
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: SeshiApi
+          Effect: Allow
+          Principal:
+            AWS:
+              Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-seshi
+          Action: ['sts:AssumeRole', 'sts:TagSession']
+          Condition:
+            StringEquals:
+              aws:PrincipalAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+      MaxSessionDuration: 3600
+      Policies:
+      - PolicyName: dosu
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+    DependsOn: [RoleDosuSeshi]
+  RoleDosuSeshiWorker:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: dosu-seshi-worker
+      Description: 'Dosu seshi worker: what its code runs as. Created by dosu-aws-bootstrap.'
+      PermissionsBoundary:
+        Fn::If:
+        - HasBoundary
+        - Ref: PermissionsBoundaryArn
+        - Ref: AWS::NoValue
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: PodIdentity
+          Effect: Allow
+          Principal:
+            Service: pods.eks.amazonaws.com
+          Action: ['sts:AssumeRole', 'sts:TagSession']
+          Condition:
+            ArnEquals:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+            StringEquals:
+              aws:RequestTag/eks-cluster-arn:
+                Fn::Sub: arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
+              aws:RequestTag/kubernetes-namespace: dosu
+              aws:RequestTag/kubernetes-service-account: dosu-seshi-worker
+              aws:SourceAccount:
+                Fn::Sub: ${AWS::AccountId}
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+      Policies:
+      - PolicyName: dosu
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Sid: SessionBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-sessions-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SessionObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-sessions-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchBucket
+            Effect: Allow
+            Action: ['s3:ListBucket', 's3:GetBucketLocation']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: SearchObjects
+            Effect: Allow
+            Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts']
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::dosu-search-${AWS::AccountId}-${AWS::Region}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: 'true'
+  SecretDosuAnthropicApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-anthropic-api-key
+      Description: Anthropic API key.
+      Tags:
+      - Key: adx-env
+        Value: ANTHROPIC_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuGoogleClientSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-google-client-secret
+      Description: Secret of the Google OAuth client people sign in with.
+      Tags:
+      - Key: adx-env
+        Value: GOOGLE_CLIENT_SECRET
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuGotrueJwtKeys:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-gotrue-jwt-keys
+      Description: GoTrue's ES256 signing key, as a JWK set.
+      Tags:
+      - Key: adx-env
+        Value: GOTRUE_JWT_KEYS
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuGotrueSamlPrivateKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-gotrue-saml-private-key
+      Description: 'GoTrue''s RSA key for a SAML identity provider: it signs requests with it, and the provider
+        is given its certificate.'
+      Tags:
+      - Key: adx-env
+        Value: GOTRUE_SAML_PRIVATE_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuInstallationId:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-installation-id
+      Description: 'The installation''s ID, which it reports usage to Dosu with. Never replace it: a new one is
+        a new installation on your license.'
+      Tags:
+      - Key: adx-env
+        Value: ADX_INSTALLATION_ID
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuJwtSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-jwt-secret
+      Description: GoTrue's shared JWT secret.
+      Tags:
+      - Key: adx-env
+        Value: JWT_SECRET
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuLicenseKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-license-key
+      Description: The license key. Dosu puts it here (dosu-manager may write it, not read it). Setting the installation
+        up takes it.
+      Tags:
+      - Key: adx-env
+        Value: ADX_LICENSE_KEY
+      - Key: adx-secret-source
+        Value: dosu
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuLocalTokenEncryptionKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-local-token-encryption-key
+      Description: Key that seals stored credentials.
+      Tags:
+      - Key: adx-env
+        Value: LOCAL_TOKEN_ENCRYPTION_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuOidcClientSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-oidc-client-secret
+      Description: Secret of the OAuth client at the OpenID Connect provider people sign in through, when it isn't
+        Google.
+      Tags:
+      - Key: adx-env
+        Value: OIDC_CLIENT_SECRET
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuOpenaiApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-openai-api-key
+      Description: OpenAI API key.
+      Tags:
+      - Key: adx-env
+        Value: OPENAI_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuOpenaiEmbeddingApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-openai-embedding-api-key
+      Description: API key for embeddings, if not OPENAI_API_KEY.
+      Tags:
+      - Key: adx-env
+        Value: OPENAI_EMBEDDING_API_KEY
+      - Key: adx-secret-source
+        Value: provided
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuPostgresPassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-postgres-password
+      Description: Password of the postgres role.
+      Tags:
+      - Key: adx-env
+        Value: POSTGRES_PASSWORD
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSealingKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-sealing-key
+      Description: 'Key seshi seals sources'' secrets with in its bucket. Never replace it: a new one can''t open
+        what the old one sealed.'
+      Tags:
+      - Key: adx-env
+        Value: ADX_SEALING_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSeshiAdminToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-seshi-admin-token
+      Description: 'seshi admin token: device tokens and seshi''s runtime config (the org''s rules, sources).'
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_ADMIN_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSeshiServiceToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-seshi-service-token
+      Description: seshi token the API reads sessions with.
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_SERVICE_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSeshiSqlToken:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-seshi-sql-token
+      Description: seshi token the API runs read-only SQL queries with.
+      Tags:
+      - Key: adx-env
+        Value: ADX_SESHI_SQL_TOKEN
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSupabaseApiKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-supabase-api-key
+      Description: Token for GoTrue's service_role.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_API_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSupabaseAuthAdminPassword:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-supabase-auth-admin-password
+      Description: Password GoTrue signs in to Postgres with.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_AUTH_ADMIN_PASSWORD
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  SecretDosuSupabasePublishableKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: dosu-supabase-publishable-key
+      Description: Token for GoTrue's anon role.
+      Tags:
+      - Key: adx-env
+        Value: SUPABASE_PUBLISHABLE_KEY
+      - Key: adx-secret-source
+        Value: generated
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  StateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName:
+        Fn::Sub: dosu-tofu-state-${AWS::AccountId}-${AWS::Region}
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+        - ServerSideEncryptionByDefault:
+            SSEAlgorithm: AES256
+          BucketKeyEnabled: false
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+        - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+        - Id: old-state
+          Status: Enabled
+          NoncurrentVersionExpiration:
+            NoncurrentDays: 1
+            NewerNoncurrentVersions: 20
+          AbortIncompleteMultipartUpload:
+            DaysAfterInitiation: 7
+      Tags:
+      - Key: managed-by
+        Value: dosu-aws-bootstrap
+  StateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket:
+        Ref: StateBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Sid: TlsOnly
+          Effect: Deny
+          Principal: '*'
+          Action: s3:*
+          Resource:
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-tofu-state-${AWS::AccountId}-${AWS::Region}
+          - Fn::Sub: arn:${AWS::Partition}:s3:::dosu-tofu-state-${AWS::AccountId}-${AWS::Region}/*
+          Condition:
+            Bool:
+              aws:SecureTransport: 'false'
+Outputs:
+  BootstrapAccountId:
+    Description: account_id
+    Value:
+      Fn::Sub: '"${AWS::AccountId}"'
+  BootstrapClusterName:
+    Description: cluster_name
+    Value: '"dosu"'
+  BootstrapDatabaseIdentifier:
+    Description: database_identifier
+    Value: '"dosu-postgres"'
+  BootstrapEks:
+    Description: eks
+    Value:
+      Fn::Sub: '{"cluster_arn":"arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}","cluster_name":"${ClusterName}","manager_group":"dosu:manager","name":"dosu","namespace":"dosu","pull_mode":false,"secret_store_provider":{"aws":{"auth":{"jwt":{"serviceAccountRef":{"name":"dosu-secrets"}}},"region":"${AWS::Region}","service":"SecretsManager"}},"secrets_role_arn":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-secrets","service_account_annotations":{"secrets":{"eks.amazonaws.com/role-arn":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-secrets"}}}'
+  BootstrapGeneratedSecrets:
+    Description: generated_secrets
+    Value: '["ADX_INSTALLATION_ID","ADX_SEALING_KEY","ADX_SESHI_ADMIN_TOKEN","ADX_SESHI_SERVICE_TOKEN","ADX_SESHI_SQL_TOKEN","GOTRUE_JWT_KEYS","GOTRUE_SAML_PRIVATE_KEY","JWT_SECRET","LOCAL_TOKEN_ENCRYPTION_KEY","POSTGRES_PASSWORD","SUPABASE_API_KEY","SUPABASE_AUTH_ADMIN_PASSWORD","SUPABASE_PUBLISHABLE_KEY"]'
+  BootstrapLogGroupPrefix:
+    Description: log_group_prefix
+    Value: '"/dosu"'
+  BootstrapManagerRoleArn:
+    Description: manager_role_arn
+    Value:
+      Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-manager"'
+  BootstrapName:
+    Description: name
+    Value: '"dosu"'
+  BootstrapProvidedSecrets:
+    Description: provided_secrets
+    Value: '{"ANTHROPIC_API_KEY":"dosu-anthropic-api-key","GOOGLE_CLIENT_SECRET":"dosu-google-client-secret","OIDC_CLIENT_SECRET":"dosu-oidc-client-secret","OPENAI_API_KEY":"dosu-openai-api-key","OPENAI_EMBEDDING_API_KEY":"dosu-openai-embedding-api-key"}'
+  BootstrapRegion:
+    Description: region
+    Value:
+      Fn::Sub: '"${AWS::Region}"'
+  BootstrapRuntime:
+    Description: runtime
+    Value: '"eks"'
+  BootstrapSearchBucket:
+    Description: search_bucket
+    Value:
+      Fn::Sub: '"dosu-search-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapSecretArns:
+    Description: secret_arns
+    Value:
+      Fn::Sub: '{"ADX_INSTALLATION_ID":"${SecretDosuInstallationId}","ADX_LICENSE_KEY":"${SecretDosuLicenseKey}","ADX_SEALING_KEY":"${SecretDosuSealingKey}","ADX_SESHI_ADMIN_TOKEN":"${SecretDosuSeshiAdminToken}","ADX_SESHI_SERVICE_TOKEN":"${SecretDosuSeshiServiceToken}","ADX_SESHI_SQL_TOKEN":"${SecretDosuSeshiSqlToken}","ANTHROPIC_API_KEY":"${SecretDosuAnthropicApiKey}","GOOGLE_CLIENT_SECRET":"${SecretDosuGoogleClientSecret}","GOTRUE_JWT_KEYS":"${SecretDosuGotrueJwtKeys}","GOTRUE_SAML_PRIVATE_KEY":"${SecretDosuGotrueSamlPrivateKey}","JWT_SECRET":"${SecretDosuJwtSecret}","LOCAL_TOKEN_ENCRYPTION_KEY":"${SecretDosuLocalTokenEncryptionKey}","OIDC_CLIENT_SECRET":"${SecretDosuOidcClientSecret}","OPENAI_API_KEY":"${SecretDosuOpenaiApiKey}","OPENAI_EMBEDDING_API_KEY":"${SecretDosuOpenaiEmbeddingApiKey}","POSTGRES_PASSWORD":"${SecretDosuPostgresPassword}","SUPABASE_API_KEY":"${SecretDosuSupabaseApiKey}","SUPABASE_AUTH_ADMIN_PASSWORD":"${SecretDosuSupabaseAuthAdminPassword}","SUPABASE_PUBLISHABLE_KEY":"${SecretDosuSupabasePublishableKey}"}'
+  BootstrapSecretNames:
+    Description: secret_names
+    Value: '{"ADX_INSTALLATION_ID":"dosu-installation-id","ADX_LICENSE_KEY":"dosu-license-key","ADX_SEALING_KEY":"dosu-sealing-key","ADX_SESHI_ADMIN_TOKEN":"dosu-seshi-admin-token","ADX_SESHI_SERVICE_TOKEN":"dosu-seshi-service-token","ADX_SESHI_SQL_TOKEN":"dosu-seshi-sql-token","ANTHROPIC_API_KEY":"dosu-anthropic-api-key","GOOGLE_CLIENT_SECRET":"dosu-google-client-secret","GOTRUE_JWT_KEYS":"dosu-gotrue-jwt-keys","GOTRUE_SAML_PRIVATE_KEY":"dosu-gotrue-saml-private-key","JWT_SECRET":"dosu-jwt-secret","LOCAL_TOKEN_ENCRYPTION_KEY":"dosu-local-token-encryption-key","OIDC_CLIENT_SECRET":"dosu-oidc-client-secret","OPENAI_API_KEY":"dosu-openai-api-key","OPENAI_EMBEDDING_API_KEY":"dosu-openai-embedding-api-key","POSTGRES_PASSWORD":"dosu-postgres-password","SUPABASE_API_KEY":"dosu-supabase-api-key","SUPABASE_AUTH_ADMIN_PASSWORD":"dosu-supabase-auth-admin-password","SUPABASE_PUBLISHABLE_KEY":"dosu-supabase-publishable-key"}'
+  BootstrapSeshiSqlRoleArn:
+    Description: seshi_sql_role_arn
+    Value:
+      Fn::Sub: '"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-seshi-sql"'
+  BootstrapSessionBucket:
+    Description: session_bucket
+    Value:
+      Fn::Sub: '"dosu-sessions-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapStateBucket:
+    Description: state_bucket
+    Value:
+      Fn::Sub: '"dosu-tofu-state-${AWS::AccountId}-${AWS::Region}"'
+  BootstrapTaskRoleArns:
+    Description: task_role_arns
+    Value:
+      Fn::Sub: '{"migrate":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-migrate","seshi":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-seshi","seshi_worker":"arn:${AWS::Partition}:iam::${AWS::AccountId}:role/dosu-seshi-worker"}'

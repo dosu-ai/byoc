@@ -49,7 +49,7 @@ are the record of this deployment on your side.
   echo a secret, write it to a file in a repository, or put it in a
   `*.tfvars` file or a message to Dosu.
 - **Never give Dosu credentials.** Dosu reaches the project only by minting
-  short-lived tokens for `adx-manager`, from its own service account. No
+  short-lived tokens for `dosu-manager`, from its own service account. No
   keys. If Dosu seems to need more access, that's a bug in the procedure:
   tell your operator and stop.
 - **Don't apply the platform or app stacks.** Those are Dosu's.
@@ -97,7 +97,7 @@ The image is private, in Dosu's Artifact Registry repository,
 `us-docker.pkg.dev/dosu-artifacts/dosu-adx/dosu-adx`, and Cloud Run pulls it
 from there: Dosu lets your project's Cloud Run service agent
 (`service-PROJECT_NUMBER@serverless-robot-prod.iam.gserviceaccount.com`, which
-H2 names) and `adx-manager` read it for as long as your license runs, and
+H2 names) and `dosu-manager` read it for as long as your license runs, and
 nothing else. You copy nothing, at the install or at any upgrade.
 
 If your organization requires images to come from a registry of its own, or
@@ -161,9 +161,9 @@ holds IDs and names only.
 | Billing on | Nothing else can be created. |
 | You can set IAM policies, create roles and service accounts, enable APIs, create buckets and set the Binary Authorization policy | What applying the bootstrap takes: Owner, plus the next row. |
 | `roles/orgpolicy.policyAdmin` (or a parent that already does its work) | The bootstrap sets two project policies: one makes Cloud Run check image signatures, the other exempts the project from `run.managed.requireInvokerIam`. |
-| Domain restricted sharing allows Dosu (`iam.allowedPolicyMemberDomains`) | The bootstrap lets Dosu's service account act as `adx-manager`. If the policy is enforced, allow Dosu's Cloud Identity customer ID (H1) for this project first. |
+| Domain restricted sharing allows Dosu (`iam.allowedPolicyMemberDomains`) | The bootstrap lets Dosu's service account act as `dosu-manager`. If the policy is enforced, allow Dosu's Cloud Identity customer ID (H1) for this project first. |
 | Invoker access: `check_off` or `all_users` | The installation's services are reached through the load balancer, which can't authenticate to them. `check_off` exempts the project from Cloud Run's invoker check and needs the policy admin role; `all_users` lets anyone invoke them past the check, which domain restricted sharing must allow. Either way only the load balancer and your VPC can reach them. The preflight picks the one your organization allows. |
-| `sql.restrictPublicIp` and `compute.vmExternalIpAccess` enforced (a warning) | Without them, `adx-manager` could give the database a public address. |
+| `sql.restrictPublicIp` and `compute.vmExternalIpAccess` enforced (a warning) | Without them, `dosu-manager` could give the database a public address. |
 | Resource locations (a warning) | The region must be allowed. |
 | Nothing else runs in the project (a warning) | The bootstrap's Binary Authorization policy admits only Dosu's images. |
 | A Shared VPC subnet in the region, with Private Google Access and Cloud NAT (`--shared-vpc-subnet`) | The services call each other and Google's APIs from inside the VPC, and reach the internet through NAT. |
@@ -292,14 +292,14 @@ Redirect URI: https://ADX_DOMAIN/auth/v1/callback
 
 ## 6. Apply the bootstrap
 
-One module, `adx-gcp-bootstrap`, makes everything on your side in one apply:
+One module, `dosu-gcp-bootstrap`, makes everything on your side in one apply:
 
 - the APIs the installation uses;
-- `adx-manager`, the service account Dosu acts as, with a narrow custom
-  role, `adxManager`, and no keys. Dosu's service account may mint
+- `dosu-manager`, the service account Dosu acts as, with a narrow custom
+  role, `dosuManager`, and no keys. Dosu's service account may mint
   short-lived tokens for it and for no other account;
-- one grant beside the role: `adx-manager` may add versions to
-  `adx-license-key`, and read none, so Dosu can put the license key it
+- one grant beside the role: `dosu-manager` may add versions to
+  `dosu-license-key`, and read none, so Dosu can put the license key it
   issues there itself;
 - the runtime accounts the installation's workloads run as, each with only
   what its workload needs;
@@ -308,10 +308,10 @@ One module, `adx-gcp-bootstrap`, makes everything on your side in one apply:
 - the exemption from Cloud Run's invoker check (with `check_off`);
 - the bucket for Dosu's OpenTofu state;
 - with `create_kms_key`, a customer managed key, granted to the services
-  that use it and not to `adx-manager`.
+  that use it and not to `dosu-manager`.
 
 The module's README
-(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/gcp/modules/adx-gcp-bootstrap/README.md`,
+(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/gcp/modules/dosu-gcp-bootstrap/README.md`,
 at H1's tag) lists exactly what Dosu may and may not do, and what still
 rests on other controls. Give it to whoever reviews the change.
 
@@ -336,8 +336,8 @@ terraform {
 provider "google" {}
 provider "google-beta" {}
 
-module "adx" {
-  source = "github.com/dosu-ai/byoc//deploy/gcp/modules/adx-gcp-bootstrap?ref=vX.Y.Z" # H1's tag
+module "dosu" {
+  source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gcp-bootstrap?ref=vX.Y.Z" # H1's tag
 
   project_id           = "PROJECT_ID"
   region               = "REGION"
@@ -353,7 +353,7 @@ module "adx" {
 }
 
 output "bootstrap" {
-  value = module.adx
+  value = module.dosu
 }
 ```
 
@@ -366,15 +366,15 @@ tofu apply plan.out         # a minute or two
 ```
 
 **With your own DNS zone in another project** (`--dns zone:PROJECT/ZONE`),
-grant `adx-manager` `roles/dns.admin` on that zone. **With your copy in
+grant `dosu-manager` `roles/dns.admin` on that zone. **With your copy in
 another project**, grant it `roles/artifactregistry.reader` on that
 repository: Cloud Run refuses to deploy an image the deployer can't read.
 
 ## 7. Check it, and send H5
 
-Run the preflight again, after the bootstrap. It checks that `adx-manager`
+Run the preflight again, after the bootstrap. It checks that `dosu-manager`
 exists and Dosu may act as it, the state bucket, and the Binary
-Authorization policy; it writes `adx-bootstrap.json`, the bootstrap's
+Authorization policy; it writes `dosu-bootstrap.json`, the bootstrap's
 outputs (names and emails only, no secret values), and prints H5:
 
 ```bash
@@ -383,7 +383,7 @@ outputs (names and emails only, no secret values), and prints H5:
 
 If you checked the signature in step 4, add `Image signature: verified for
 sha256:…` to `h5.txt`, and with your own copy `Copied to REPOSITORY@sha256:…,
-tagged X.Y.Z`. Then give your operator `h5.txt` and `adx-bootstrap.json` to
+tagged X.Y.Z`. Then give your operator `h5.txt` and `dosu-bootstrap.json` to
 send.
 
 Dosu takes it from here. Your next step is step 8 if H6 arrives, otherwise
@@ -395,7 +395,7 @@ With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Cloud DNS name servers. At the DNS provider for the parent
 domain, add four `NS` records named for the installation's subdomain (for
-`adx.example.com` under `example.com`, the name `adx`), one per name server.
+`dosu.example.com` under `example.com`, the name `dosu`), one per name server.
 Then:
 
 ```bash
@@ -408,7 +408,7 @@ can't finish the certificate until this answers.
 ## 9. Fill the provided secrets
 
 H3 says Dosu's platform stack is up, so the secrets exist, and that Dosu has
-put the license key in `adx-license-key`. Three are only yours to fill: your
+put the license key in `dosu-license-key`. Three are only yours to fill: your
 OpenAI and Anthropic keys, and the sign-in client's secret (step 5). Have your
 operator run this in their own terminal: it prompts for each value and keeps
 it out of shell history, your transcript and any file.
@@ -418,14 +418,14 @@ P=PROJECT_ID
 put() { printf '%s: ' "$1"; read -rs v; echo
         printf '%s' "$v" | gcloud secrets versions add "$1" --project "$P" --data-file=- > /dev/null && echo "  set"
         unset v; }
-put adx-openai-api-key
-put adx-anthropic-api-key
-put adx-google-client-secret    # Google Workspace; with any other provider, instead:
-# put adx-oidc-client-secret
+put dosu-openai-api-key
+put dosu-anthropic-api-key
+put dosu-google-client-secret    # Google Workspace; with any other provider, instead:
+# put dosu-oidc-client-secret
 ```
 
 The other client's secret stays empty: nothing reads it. So does
-`adx-openai-embedding-api-key`, unless Dosu asks for a separate embedding
+`dosu-openai-embedding-api-key`, unless Dosu asks for a separate embedding
 key.
 
 Then check every one has a value, the license key too, without reading any,
@@ -450,8 +450,8 @@ seven days, run the job below instead.
 the person who will be the first admin at hand:
 
 ```bash
-gcloud run jobs execute adx-first-admin --project PROJECT_ID --region REGION --wait
-gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="adx-first-admin"' \
+gcloud run jobs execute dosu-first-admin --project PROJECT_ID --region REGION --wait
+gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="dosu-first-admin"' \
   --project PROJECT_ID --freshness 10m --format 'value(textPayload)'
 ```
 
@@ -480,35 +480,35 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 
 ## After the deployment
 
-- **Logs, when Dosu asks.** `adx-manager` can't read logs, by design: they
+- **Logs, when Dosu asks.** `dosu-manager` can't read logs, by design: they
   can hold your data. If Dosu asks for a job's or service's log (`gcloud
-  logging read 'resource.labels.job_name="adx-init-…"' --project …`, say),
+  logging read 'resource.labels.job_name="dosu-init-…"' --project …`, say),
   read it first, then share what's relevant, never a secret. To let Dosu
   read logs itself, open a support window instead (below).
 - **A support window, when Dosu needs to debug.** Rather than sending logs one
   by one, set `support_window_expires` in your bootstrap to a time at most 7
-  days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may read the
+  days ahead (`"2026-12-12T17:00:00Z"`) and apply: `dosu-manager` may read the
   installation's services', jobs' and worker pools' logs (a log view,
-  `adx-support`, that holds only theirs) until then, and the grant stops
+  `dosu-support`, that holds only theirs) until then, and the grant stops
   working by itself at that time. No audit log or other workload's logs are in
   its view. Nothing else changes: no data, secrets or access in the cluster.
   Opening one for the first install saves most log requests. Set it back to
   null and apply to close it early. To audit Dosu's reads, turn on Data Access
   audit logs (`DATA_READ`) for Cloud Logging first: Google Cloud leaves them
   off.
-- **Watch the audit log** for `adx-manager`'s changes: the project's Admin
+- **Watch the audit log** for `dosu-manager`'s changes: the project's Admin
   Activity audit log names it on each one, a job's command included, and it
   can neither read nor turn that log off. Send it somewhere Dosu can't reach,
   such as an organization-level sink to your SIEM.
 - **Rotating a secret you filled** (a new LLM key): add a version as in step
   9, then ask Dosu to restart the services, which read `latest` only when an
-  instance starts. For `adx-oidc-client-secret`, ask Dosu to run the sign-in
+  instance starts. For `dosu-oidc-client-secret`, ask Dosu to run the sign-in
   job again instead: the auth service keeps the secret that job gave it.
 - **Each release**: nothing to do; Dosu tells you before each upgrade. With
   your own copy, step 4 for the new digest, before Dosu upgrades.
 - **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap`, and
   apply. Tokens Dosu already minted last up to an hour: to stop them at once,
-  `gcloud iam service-accounts disable adx-manager@PROJECT_ID.iam.gserviceaccount.com`
+  `gcloud iam service-accounts disable dosu-manager@PROJECT_ID.iam.gserviceaccount.com`
   as well. The installation keeps running.
 
 ## Troubleshooting
@@ -517,8 +517,8 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | --- | --- |
 | The bootstrap's apply: "not in permitted organization" | Domain restricted sharing: allow Dosu's customer ID (H1) for the project, then apply again. |
 | The bootstrap's apply: "The orgpolicy.googleapis.com API requires a quota project" | `export GOOGLE_CLOUD_QUOTA_PROJECT=PROJECT_ID`, or `gcloud auth application-default set-quota-project PROJECT_ID`. |
-| The bootstrap's apply: `adxManager` "already exists" or "deleted" | GCP keeps a deleted custom role's ID for up to 37 days: `gcloud iam roles undelete adxManager --project=PROJECT_ID`, then apply. |
-| `cloudrun-preflight.sh secrets`: `adx-license-key has no value` | Dosu hasn't written it yet (H3). Ask Dosu. |
+| The bootstrap's apply: `dosuManager` "already exists" or "deleted" | GCP keeps a deleted custom role's ID for up to 37 days: `gcloud iam roles undelete dosuManager --project=PROJECT_ID`, then apply. |
+| `cloudrun-preflight.sh secrets`: `dosu-license-key has no value` | Dosu hasn't written it yet (H3). Ask Dosu. |
 | The first-admin job: `could not reach https://telemetry.dosu.dev/v1/license` | Step 3: the workloads have no way out to it (NAT, or an egress firewall rule). |
 | The first-admin job: `Dosu does not recognize ADX_LICENSE_KEY, or it was revoked` | Ask Dosu to check the license and write the key again. |
 | `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone the provider signs in can (with Google, everyone in the Workspace). To name someone else, ask Dosu to change it, or wait out the seven days and run the job. |

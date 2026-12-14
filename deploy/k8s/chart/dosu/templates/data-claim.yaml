@@ -1,0 +1,23 @@
+{{- with .Values.persistence.data -}}
+{{- if and .shared .create -}}
+# /data, shared by the api and worker pods. Kept when the release goes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .claimName | default (printf "%s-data" $.Values.name) }}
+  labels:
+    {{- include "adx.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- /* With its pods: a claim that binds on first use stays Pending until then. */}}
+    argocd.argoproj.io/sync-wave: {{ include "adx.syncWave" "backend" | quote }}
+spec:
+  accessModes: [ReadWriteMany]
+  {{- with .storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .size }}
+{{- end }}
+{{- end }}

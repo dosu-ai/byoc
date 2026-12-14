@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks an EKS cluster for ADX, and writes the customer's handoff to Dosu.
+# Checks an EKS cluster for a Dosu installation, and writes the customer's handoff to Dosu.
 #
 #   eks-preflight.sh before --cluster NAME --domain ADX_DOMAIN [options]
 #     Before the bootstraps: checks the cluster and its way out, and prints
@@ -9,7 +9,7 @@
 #     way out is checked to HOST instead of Google's sign-in.
 #   eks-preflight.sh after --cluster NAME --bootstrap-dir DIR
 #     After both bootstraps: checks the secrets have values and the
-#     SecretStore is Valid, writes adx-bootstrap.json, and prints H5.
+#     SecretStore is Valid, writes dosu-bootstrap.json, and prints H5.
 #     --bootstrap-stack STACK instead of --bootstrap-dir if you applied the
 #     AWS half as the CloudFormation stack STACK.
 #
@@ -17,8 +17,11 @@
 # context. It changes nothing but a throwaway pod in --check-namespace, which
 # it deletes. Checks go to stderr; the handoff message to stdout:
 #
-#   ./eks-preflight.sh before --cluster prod --domain adx.example.com > h2.txt
+#   ./eks-preflight.sh before --cluster prod --domain dosu.example.com > h2.txt
 #
+# ADX_SIGN_IN=saml: people sign in through a SAML provider (oidc.provider
+# "saml"), which has no client, so the Google and OpenID Connect clients'
+# empty secrets are not failures.
 # ADX_MODEL_KEYS lists the model API keys the installation reads (its llm
 # api_keys), default "OPENAI_API_KEY ANTHROPIC_API_KEY"; on Bedrock or Vertex
 # AI set it empty, and the others' empty secrets are not failures.
@@ -101,8 +104,8 @@ after() {
     tf=$(command -v tofu || command -v terraform) || { echo "tofu or terraform is required" >&2; exit 1; }
     out=$("$tf" -chdir="$bootstrap_dir" output -json bootstrap) || { echo "no bootstrap output in $bootstrap_dir" >&2; exit 1; }
   fi
-  printf '%s\n' "$out" > adx-bootstrap.json
-  ok "wrote adx-bootstrap.json (ARNs and names only)"
+  printf '%s\n' "$out" > dosu-bootstrap.json
+  ok "wrote dosu-bootstrap.json (ARNs and names only)"
 
   local name secret set_list="" sign_in=""
   for name in $(jq -r '.provided_secrets | keys[]' <<< "$out"); do
@@ -127,27 +130,30 @@ after() {
       case $name in GOOGLE_CLIENT_SECRET | OIDC_CLIENT_SECRET) sign_in=$secret ;; esac
     fi
   done
-  [[ -n $sign_in ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through"
+  [[ -n $sign_in || ${ADX_SIGN_IN-} == saml ]] || fail "neither the Google nor the OpenID Connect client's secret has a value: fill the one for the identity provider people sign in through (with a SAML provider, run this with ADX_SIGN_IN=saml)"
 
-  local ns status
+  # The SecretStore is named after the bootstrap: adx for one from before
+  # the rename to Dosu, which outputs no name.
+  local ns status store
   ns=$(jq -r '.eks.namespace' <<< "$out")
-  status=$(kubectl get secretstore -n "$ns" adx -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2> /dev/null || true)
-  if [[ $status == True ]]; then ok "SecretStore adx is Valid"; else fail "SecretStore adx isn't Valid: kubectl describe secretstore -n $ns adx"; fi
+  store=$(jq -r '.eks.name // .name // "adx"' <<< "$out")
+  status=$(kubectl get secretstore -n "$ns" "$store" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2> /dev/null || true)
+  if [[ $status == True ]]; then ok "SecretStore $store is Valid"; else fail "SecretStore $store isn't Valid: kubectl describe secretstore -n $ns $store"; fi
   if [[ $auto_mode == true ]]; then
     if kubectl get ingressclass alb > /dev/null 2>&1; then ok "IngressClass alb exists"; else fail "no IngressClass alb: set eks_auto_mode_ingress_class = true"; fi
   fi
   local mode
-  mode=$(kubectl get validatingadmissionpolicybinding -o json 2> /dev/null | jq -r '[.items[] | select(.metadata.name | startswith("adx")) | .spec.validationActions[]] | unique | join(",")')
+  mode=$(kubectl get validatingadmissionpolicybinding -o json 2> /dev/null | jq -r --arg store "$store" '[.items[] | select(.metadata.name | startswith($store)) | .spec.validationActions[]] | unique | join(",")')
 
   ((failed == 0)) || { echo "Fix the failures above, then run this again." >&2; exit 1; }
   cat << EOF
 H5: bootstraps done
 
-Attached: adx-bootstrap.json
+Attached: dosu-bootstrap.json
 manager_role_arn: $(jq -r .manager_role_arn <<< "$out")
 state_bucket: $(jq -r .state_bucket <<< "$out")
 Provided secrets set: ${set_list%; }
-SecretStore adx: Valid
+SecretStore $store: Valid
 Admission policies: ${mode:-?}
 EOF
 }
@@ -158,12 +164,12 @@ if [[ $mode == after ]]; then
 fi
 
 [[ -n $domain ]] || { echo "--domain is required" >&2; exit 1; }
-echo "Checking $cluster in $account/$region for ADX" >&2
+echo "Checking $cluster in $account/$region for Dosu" >&2
 
 version=$(c .cluster.version)
-if [[ $(printf '%s\n1.35\n' "$version" | sort -V | head -1) == 1.35 ]]; then ok "Kubernetes $version"; else fail "Kubernetes $version: ADX needs 1.35 or later"; fi
+if [[ $(printf '%s\n1.35\n' "$version" | sort -V | head -1) == 1.35 ]]; then ok "Kubernetes $version"; else fail "Kubernetes $version: Dosu needs 1.35 or later"; fi
 # AWS's default policy keeps a cluster on its version past standard support,
-# billed at the extended-support rate. Not ADX's to decide; worth knowing.
+# billed at the extended-support rate. Not the installation's to decide; worth knowing.
 support=$(c '.cluster.upgradePolicy.supportType // "EXTENDED"')
 if [[ $support == EXTENDED ]]; then warn "version policy EXTENDED: past standard support EKS bills extended support (aws eks update-cluster-config --name $cluster --upgrade-policy supportType=STANDARD opts out)"; else ok "version policy $support"; fi
 
@@ -265,7 +271,7 @@ case $dns in
   zone:* | delegate) ;;
   dosu)
     if [[ $domain =~ ^[a-z0-9-]+\.cloud\.dosu\.dev$ ]]; then
-      ok "ADX's domain $domain is Dosu's: Dosu makes its zone here and delegates to it"
+      ok "The installation's domain $domain is Dosu's: Dosu makes its zone here and delegates to it"
     else
       fail "with --dns dosu, --domain is the hostname H1 offered, under cloud.dosu.dev, not $domain"
     fi
@@ -285,7 +291,7 @@ sign_in_urls="https://accounts.google.com https://oauth2.googleapis.com"
 [[ -z $sign_in_host ]] || sign_in_urls="https://$sign_in_host"
 # The pod's shell expands $u, not this one.
 # shellcheck disable=SC2016
-egress=$(kubectl run "adx-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
+egress=$(kubectl run "dosu-preflight-$$" -n "$check_ns" --rm -i --quiet --restart=Never --image=curlimages/curl:8.11.1 \
   --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.11.1","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},"command":["sh","-c","for u in https://telemetry.dosu.dev/healthz https://api.openai.com https://api.anthropic.com '"$sign_in_urls"' https://'"$registry"'/v2/; do printf \"%s \" $u; curl -s -o /dev/null -m 10 -w \"%{http_code}\\n\" $u || echo 000; done"]}]}}' 2> /dev/null || true)
 blocked=""
 while read -r url code; do
@@ -308,7 +314,7 @@ fi
 ((failed == 0)) || echo "Fix the failures above, then run this again." >&2
 
 cat << EOF
-H2: environment report for ADX on EKS
+H2: environment report for Dosu on EKS
 
 AWS account ID: $account
 Region: $region
@@ -325,7 +331,7 @@ VPC ID: $vpc
 VPC CIDR: $vpc_cidr
 Two private subnet IDs: $subnets
 Cluster security group ID: $sg
-ADX's domain: $domain
+Domain: $domain
 DNS plan: $dns
 $([[ -n $sign_in_host ]] && echo "Sign-in host: $sign_in_host" || echo "Google Workspace domain(s): ${workspace:-?}")
 Alert emails: ${alerts:-?}

@@ -1,5 +1,5 @@
-# The customer's side of ADX on Cloud Run, applied from Cloud Shell with the
-# customer's own credentials: adx-gcp-bootstrap, from this same checkout of
+# The customer's side of Dosu on Cloud Run, applied from Cloud Shell with the
+# customer's own credentials: dosu-gcp-bootstrap, from this same checkout of
 # the release, so the module is pinned by the tag Cloud Shell cloned.
 # tutorial.md walks through it; terraform.tfvars.example says what to fill.
 
@@ -21,13 +21,19 @@ terraform {
 provider "google" {}
 provider "google-beta" {}
 
+variable "name" {
+  description = "What the installation's resources are named after: dosu-manager, dosu-api and so on. Set \"adx\" for an installation made before the rename."
+  type        = string
+  default     = "dosu"
+}
+
 variable "project_id" {
-  description = "The project dedicated to ADX."
+  description = "The project dedicated to Dosu."
   type        = string
 }
 
 variable "region" {
-  description = "The region ADX runs in."
+  description = "The region Dosu runs in."
   type        = string
 }
 
@@ -48,7 +54,7 @@ variable "invoker_access" {
 }
 
 variable "create_kms_key" {
-  description = "Make a customer managed key for ADX's data (H2's CMEK: create)."
+  description = "Make a customer managed key for the installation's data (H2's CMEK: create)."
   type        = bool
   default     = false
 }
@@ -60,7 +66,7 @@ variable "kms_key_id" {
 }
 
 variable "shared_vpc_subnets" {
-  description = "A Shared VPC subnet ADX runs in, if any (H2's network)."
+  description = "A Shared VPC subnet Dosu runs in, if any (H2's network)."
   type        = list(object({ project = string, region = string, name = string }))
   default     = []
 }
@@ -76,19 +82,21 @@ variable "support_window_log_location" {
   default = "global"
 }
 variable "support_window_expires" {
-  description = "Open a support window until this time (RFC 3339, at most 7 days ahead): Dosu may read ADX's services' and jobs' logs until then. Null keeps it closed."
+  description = "Open a support window until this time (RFC 3339, at most 7 days ahead): Dosu may read the installation's services' and jobs' logs until then. Null keeps it closed."
   type        = string
   default     = null
 }
 
 variable "dosu_access" {
-  description = "False, and apply, to revoke Dosu's access. ADX keeps running."
+  description = "False, and apply, to revoke Dosu's access. The installation keeps running."
   type        = bool
   default     = true
 }
 
-module "adx" {
-  source = "../../modules/adx-gcp-bootstrap"
+module "dosu" {
+  source = "../../modules/dosu-gcp-bootstrap"
+
+  name = var.name
 
   project_id                    = var.project_id
   region                        = var.region
@@ -106,5 +114,11 @@ module "adx" {
 
 output "bootstrap" {
   description = "What Dosu needs (H5): names and emails, no secret values."
-  value       = module.adx
+  value       = module.dosu
+}
+
+# The module was named adx before the rename to Dosu.
+moved {
+  from = module.adx
+  to   = module.dosu
 }

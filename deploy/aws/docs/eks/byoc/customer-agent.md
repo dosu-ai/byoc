@@ -48,7 +48,7 @@ are the record of this deployment on your side.
   echo a secret, write it to a file in a repository, or put it in a
   `*.tfvars` file or a message to Dosu.
 - **Never give Dosu credentials.** Dosu reaches the account only by assuming
-  `adx-manager` with the external ID. If Dosu seems to need more
+  `dosu-manager` with the external ID. If Dosu seems to need more
   access, that's a bug in the procedure: tell your operator and stop.
 - **Don't apply the platform or app stacks.** Those are Dosu's.
 - **Pin one release.** Use H1's release tag in every module `ref` below.
@@ -151,7 +151,7 @@ It holds IDs and ARNs only.
 | The External Secrets Operator | It copies the installation's secrets from Secrets Manager into the cluster. |
 | Nodes on EC2, not Fargate, and one with 4 vCPU or more | Pod Identity doesn't run on Fargate; `seshi-worker`, the session store's worker, requests 3 vCPU and 8 GiB. Auto Mode adds a big enough node itself. |
 | The API endpoint admits Dosu's CIDRs | Dosu deploys the installation through it. A private-only endpoint needs pull mode: say so to Dosu and stop. |
-| Control-plane audit logging (a warning) | It records each request Dosu makes, as `adx-manager:SESSION`. |
+| Control-plane audit logging (a warning) | It records each request Dosu makes, as `dosu-manager:SESSION`. |
 | Two private subnets in different AZs | For RDS. The script finds them by the `kubernetes.io/role/internal-elb` tag; fill them in by hand if yours aren't tagged. |
 | The zone holds the domain (`--dns zone:…`) | Dosu validates the certificate and points the domain there. |
 | Outbound HTTPS from pods | See below. |
@@ -271,20 +271,20 @@ Redirect URI: https://ADX_DOMAIN/auth/v1/callback
 
 ## 6. Apply the bootstrap
 
-One module, `adx-eks-customer`, makes everything on your side in one apply.
+One module, `dosu-eks-customer`, makes everything on your side in one apply.
 In AWS:
 
-- `adx-manager`, the role Dosu assumes, with narrow permissions and explicit denies;
+- `dosu-manager`, the role Dosu assumes, with narrow permissions and explicit denies;
 - its EKS access entry;
 - the Pod Identity roles for the three workloads that call AWS;
-- the `adx-secrets` role the External Secrets Operator reads secrets as;
+- the `dosu-secrets` role the External Secrets Operator reads secrets as;
 - the secrets, empty;
 - the bucket for Dosu's OpenTofu state.
 
 In the cluster:
 
 - the installation's namespace and ServiceAccounts;
-- `adx-manager`'s Role, in the `adx` namespace only, with no access to
+- `dosu-manager`'s Role, in the `dosu` namespace only, with no access to
   Secrets, exec, logs or anything cluster-scoped;
 - the admission policies that hold every pod of the installation to its own
   identity, command and image;
@@ -292,7 +292,7 @@ In the cluster:
 - on Auto Mode, the IngressClass `alb`.
 
 The AWS half's README
-(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/aws/modules/adx-aws-bootstrap/README.md`,
+(`https://github.com/dosu-ai/byoc/blob/vX.Y.Z/deploy/aws/modules/dosu-aws-bootstrap/README.md`,
 at H1's tag) lists exactly what Dosu may and may not do. Give it to whoever
 reviews the change.
 
@@ -326,8 +326,8 @@ provider "kubernetes" {
   }
 }
 
-module "adx" {
-  source = "github.com/dosu-ai/byoc//deploy/aws/modules/adx-eks-customer?ref=vX.Y.Z" # H1's tag
+module "dosu" {
+  source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-eks-customer?ref=vX.Y.Z" # H1's tag
 
   region        = "REGION"
   dosu_role_arn = "…" # H1
@@ -348,7 +348,7 @@ module "adx" {
 }
 
 output "bootstrap" {
-  value = module.adx.bootstrap
+  value = module.dosu.bootstrap
 }
 ```
 
@@ -360,32 +360,32 @@ tofu apply plan.out         # a minute or two
 ```
 
 If the cluster's admins and the account's are different teams, apply the
-two halves separately instead: `adx-aws-bootstrap` with `runtime = "eks"`,
-then `adx-k8s-bootstrap` with the first one's `eks` output. Each module's
+two halves separately instead: `dosu-aws-bootstrap` with `runtime = "eks"`,
+then `dosu-k8s-bootstrap` with the first one's `eks` output. Each module's
 README at H1's tag shows how.
 
 **If AWS changes in your account go through CloudFormation**, deploy the AWS
-half as a stack instead. The template, `deploy/aws/cloudformation/adx-eks-bootstrap.yaml`
-at H1's tag, is generated from `adx-aws-bootstrap` and grants exactly the
+half as a stack instead. The template, `deploy/aws/cloudformation/dosu-eks-bootstrap.yaml`
+at H1's tag, is generated from `dosu-aws-bootstrap` and grants exactly the
 same:
 
 ```bash
-aws cloudformation deploy --stack-name adx-bootstrap \
-  --template-file adx-eks-bootstrap.yaml --capabilities CAPABILITY_NAMED_IAM \
+aws cloudformation deploy --stack-name dosu-bootstrap \
+  --template-file dosu-eks-bootstrap.yaml --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides DosuRoleArn=… ExternalId=… ClusterName=CLUSTER_NAME \
     OidcProviderArn=arn:aws:iam::ACCOUNT:oidc-provider/… Domain=ADX_DOMAIN
 ```
 
 It uses AWS managed keys; for your own KMS key, use the module. Apply the
-cluster half, `adx-k8s-bootstrap`, with OpenTofu, reading the stack's
+cluster half, `dosu-k8s-bootstrap`, with OpenTofu, reading the stack's
 outputs: the template's README, beside it, has the configuration. In step
-8, pass `--bootstrap-stack adx-bootstrap` instead of `--bootstrap-dir`.
+8, pass `--bootstrap-stack dosu-bootstrap` instead of `--bootstrap-dir`.
 
 ## 7. Fill the provided secrets
 
 Three secrets only you can fill: your OpenAI and Anthropic keys, and the
-sign-in client's secret (step 5), in `adx-google-client-secret` for Google
-or `adx-oidc-client-secret` for any other provider. The other of those two
+sign-in client's secret (step 5), in `dosu-google-client-secret` for Google
+or `dosu-oidc-client-secret` for any other provider. The other of those two
 stays empty: nothing reads it. The fourth, the license key, Dosu writes
 itself after H5: its role may write that one secret, and read none. Have your operator run
 this in their own terminal: it prompts for each value and keeps it out of
@@ -395,18 +395,18 @@ shell history, your transcript and any file.
 put() { printf '%s: ' "$1"; read -rs v; echo
         aws secretsmanager put-secret-value --secret-id "$1" --secret-string "$v" > /dev/null && echo "  set"
         unset v; }
-put adx-openai-api-key
-put adx-anthropic-api-key
-put adx-google-client-secret    # or, for any other provider: put adx-oidc-client-secret
+put dosu-openai-api-key
+put dosu-anthropic-api-key
+put dosu-google-client-secret    # or, for any other provider: put dosu-oidc-client-secret
 ```
 
-`adx-openai-embedding-api-key` stays
+`dosu-openai-embedding-api-key` stays
 empty unless Dosu asks for a separate embedding key.
 
 You can confirm each has a value without reading it:
 
 ```bash
-for s in adx-openai-api-key adx-anthropic-api-key adx-google-client-secret; do   # or adx-oidc-client-secret
+for s in dosu-openai-api-key dosu-anthropic-api-key dosu-google-client-secret; do   # or dosu-oidc-client-secret
   printf '%s ' $s; aws secretsmanager describe-secret --secret-id $s --query LastChangedDate --output text
 done
 ```
@@ -416,7 +416,7 @@ done
 ## 8. Check it, and send H5
 
 ```bash
-kubectl get secretstore -n adx adx     # STATUS Valid: ESO can assume adx-secrets
+kubectl get secretstore -n dosu dosu     # STATUS Valid: ESO can assume dosu-secrets
 kubectl get ingressclass alb           # Auto Mode: controller eks.amazonaws.com/alb
 ```
 
@@ -425,7 +425,7 @@ Then run the preflight again, after the bootstrap. It checks:
 - that the secrets have values (of the two sign-in clients' secrets, one);
 - that the SecretStore is `Valid`.
 
-It also writes `adx-bootstrap.json`, the bootstrap's outputs (ARNs and
+It also writes `dosu-bootstrap.json`, the bootstrap's outputs (ARNs and
 names only, no secret values), and prints H5:
 
 ```bash
@@ -435,7 +435,7 @@ names only, no secret values), and prints H5:
 
 Add one line to `h5.txt` for step 4, `Image signature: verified for
 sha256:…` (and, with a mirror, `Copied to REGISTRY/dosu-adx@sha256:…`), then
-give your operator `h5.txt` and `adx-bootstrap.json` to send.
+give your operator `h5.txt` and `dosu-bootstrap.json` to send.
 
 Dosu takes it from here. Your next step is step 9 if H6 arrives, otherwise
 step 10 when H7 arrives.
@@ -446,7 +446,7 @@ With `zone:…` or `dosu`, skip this step: there's nothing for you to do.
 
 H6 gives four Route 53 name servers. At the DNS provider for the parent
 domain, add four `NS` records named for the installation's subdomain (for
-`adx.example.com` under `example.com`, the name `adx`), one per name server.
+`dosu.example.com` under `example.com`, the name `dosu`), one per name server.
 Then:
 
 ```bash
@@ -469,8 +469,8 @@ seven days, run the job below instead.
 the person who will be the first admin at hand:
 
 ```bash
-kubectl -n adx create job --from=cronjob/adx-first-admin adx-first-admin-$(date +%s)
-kubectl -n adx logs -f job/adx-first-admin-…     # the name the last command printed
+kubectl -n dosu create job --from=cronjob/dosu-first-admin dosu-first-admin-$(date +%s)
+kubectl -n dosu logs -f job/dosu-first-admin-…     # the name the last command printed
 ```
 
 The log should say `licensed to <customer>` and then that for ten minutes the
@@ -498,14 +498,14 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 
 ## After the deployment
 
-- **Logs, when Dosu asks.** `adx-manager` can't read pod logs, by design. If
-  Dosu asks for a job's or pod's log (`kubectl -n adx logs job/adx-init`,
+- **Logs, when Dosu asks.** `dosu-manager` can't read pod logs, by design. If
+  Dosu asks for a job's or pod's log (`kubectl -n dosu logs job/dosu-init`,
   say), read it first, then share what's relevant, never a secret.
 - **A support window, when Dosu needs to debug.** Rather than sending logs
   one by one, set `support_window_expires` in your bootstrap to a time at
-  most 7 days ahead (`"2026-12-12T17:00:00Z"`) and apply: `adx-manager` may
+  most 7 days ahead (`"2026-12-12T17:00:00Z"`) and apply: `dosu-manager` may
   read the CloudWatch log groups you name in `support_window_log_groups`
-  until then, and no others. Name groups that hold only the `adx`
+  until then, and no others. Name groups that hold only the `dosu`
   namespace's logs, which your cluster ships there (Container Insights'
   `/aws/containerinsights/CLUSTER/application` holds every namespace's). The
   access stops working by itself at that time. Nothing else changes: no
@@ -513,37 +513,37 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
   streaming logs stay denied. The CloudFormation template doesn't open a
   window: use the module. Opening one for the first install saves most log requests. Set it
   back to null and apply to close it early; CloudTrail records Dosu's reads.
-- **Watch the audit log** for `adx-manager:` sessions (CloudWatch Logs,
+- **Watch the audit log** for `dosu-manager:` sessions (CloudWatch Logs,
   `/aws/eks/CLUSTER/cluster`).
-- **Admission warnings.** `kubectl get events -n adx | grep -i admission`. After
+- **Admission warnings.** `kubectl get events -n dosu | grep -i admission`. After
   the first upgrade with none, set `admission_mode = "deny"` in `$W/bootstrap`
   and apply.
 - **Each release**, if you mirror: step 4 for the new digest, before Dosu
   upgrades.
 - **A new client secret, with a provider other than Google.** Put it in
-  `adx-oidc-client-secret` (step 7's `put`). The auth service keeps the
+  `dosu-oidc-client-secret` (step 7's `put`). The auth service keeps the
   secret the sign-in job gave it when the release was last installed or
   upgraded, so once the External Secrets Operator has copied the new value
-  into `adx-secrets` (within its refresh interval, an hour by default), run
+  into `dosu-secrets` (within its refresh interval, an hour by default), run
   the job again:
 
   ```bash
-  kubectl -n adx create job --from=cronjob/adx-sign-in adx-sign-in-$(date +%s)
-  kubectl -n adx logs -f job/adx-sign-in-…     # the name the last command printed
+  kubectl -n dosu create job --from=cronjob/dosu-sign-in dosu-sign-in-$(date +%s)
+  kubectl -n dosu logs -f job/dosu-sign-in-…     # the name the last command printed
   ```
 
   Its log ends with `people sign in through …`.
 - **Revoking Dosu's access:** `dosu_access = false` in `$W/bootstrap`, apply,
-  and "Revoke active sessions" on the `adx-manager` role in IAM to end those
+  and "Revoke active sessions" on the `dosu-manager` role in IAM to end those
   already open (an hour at most). The installation keeps running.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `kubectl get secretstore` isn't `Valid` | ESO can't assume `adx-secrets`. Check `oidc_provider_arn` is the cluster's provider (the issuer's ID), that ESO's CRDs are a version the module supports, and `kubectl describe secretstore -n adx adx`. |
-| `violates PodSecurity "restricted:latest"` | You ran a check pod in `adx`. Run it in another namespace. |
-| The first-admin job fails with `ADX_LICENSE_KEY is empty` | Dosu hasn't written the license key yet (H3), or ESO hasn't synced it: `kubectl get externalsecret -n adx`. Ask Dosu. |
+| `kubectl get secretstore` isn't `Valid` | ESO can't assume `dosu-secrets`. Check `oidc_provider_arn` is the cluster's provider (the issuer's ID), that ESO's CRDs are a version the module supports, and `kubectl describe secretstore -n dosu dosu`. |
+| `violates PodSecurity "restricted:latest"` | You ran a check pod in `dosu`. Run it in another namespace. |
+| The first-admin job fails with `ADX_LICENSE_KEY is empty` | Dosu hasn't written the license key yet (H3), or ESO hasn't synced it: `kubectl get externalsecret -n dosu`. Ask Dosu. |
 | `could not reach https://telemetry.dosu.dev/v1/license` | Step 3: the pods have no way out to it. |
 | `Dosu does not recognize ADX_LICENSE_KEY, or it was revoked` | Ask Dosu to check the license and write the key again. |
 | `/auth/sign-in` says only the first admin this installation names can sign in first | Someone other than the email named in H2 tried. The named person signs in first, then everyone in the Workspace (with another provider, everyone it signs in) can. To name someone else, ask Dosu to change it, or wait out the seven days and run the job. |

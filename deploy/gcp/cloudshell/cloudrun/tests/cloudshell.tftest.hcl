@@ -52,11 +52,11 @@ run "cloud_run_bootstrap" {
     error_message = "The Cloud Shell configuration bootstraps Cloud Run, with the default invoker access."
   }
   assert {
-    condition     = output.bootstrap.state_bucket == "acme-adx-adx-tofu-state" && output.bootstrap.manager_writable_secrets == ["projects/123456789012/secrets/adx-license-key"]
-    error_message = "H5 carries the state bucket, and the license key is the one secret adx-manager may write."
+    condition     = output.bootstrap.state_bucket == "acme-adx-dosu-tofu-state" && output.bootstrap.manager_writable_secrets == ["projects/123456789012/secrets/dosu-license-key"]
+    error_message = "H5 carries the state bucket, and the license key is the one secret dosu-manager may write."
   }
   assert {
-    condition     = length(module.adx.runtime_service_accounts) == 8
+    condition     = length(module.dosu.runtime_service_accounts) == 8
     error_message = "Every Cloud Run workload gets its account."
   }
 }
