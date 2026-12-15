@@ -10,8 +10,8 @@ the runtime accounts, the image signature policy, and fill the secrets only
 you hold. Dosu then deploys everything else as that account, and can't read
 your data or your secrets.
 
-This file is all you need: it doesn't assume you can see anything Dosu
-uses.
+Read this guide and its linked references from `dosu-ai/byoc` at the
+release tag in Dosu's kickoff. Resolve relative links from the guide’s directory.
 
 ## Handoffs
 
@@ -27,7 +27,7 @@ else. Don't go past a handoff you're waiting on.
 | H1 | Dosu → you | Kickoff: release, image digest, Dosu's service account and attestor | 1 |
 | H2 | you → Dosu | Environment report | 2–3 |
 | H3 | Dosu → you | The platform is up and the license key is in place: fill your secrets | 9 |
-| H4 | you → Dosu | Your sign-in OAuth client: the identity provider and the client's ID | 5 |
+| H4 | you → Dosu | Sign-in provider and its non-secret settings | 5 |
 | H5 | you → Dosu | Bootstrap done, with its outputs | 7 |
 | H6 | Dosu → you | Name servers to delegate (only with DNS plan `delegate`) | 8 |
 | H7 | Dosu → you | Ready for the first admin | 10 |
@@ -72,9 +72,7 @@ are the record of this deployment on your side.
   own copy of it (step 4).
 - Access to the DNS for the installation's domain (unless you use a hostname
   of Dosu's, below), and to the identity provider people will sign in through,
-  for its OAuth client (step 5): a Google Cloud project for Google Workspace,
-  or the admin console of your Okta organization, Microsoft Entra tenant or
-  other OpenID Connect provider.
+  for its OAuth client or SAML application (step 5).
 - The person who will be the installation's first admin, with an account at
   that identity provider (with Google, a Google Workspace account in the
   Workspace that will use Dosu). If you know their email now, give it to the
@@ -133,7 +131,7 @@ chmod +x cloudrun-preflight.sh
   `acme.cloud.dosu.dev`) as `--domain`: Dosu creates its zone in your project
   and delegates to it from Dosu's own DNS, so you touch no DNS at all. Pick
   `dosu` if you don't want to change your DNS now; moving the installation to
-  a domain of yours later means a new redirect URI at your identity provider
+  a domain of yours later means updated sign-in URLs at your identity provider
   and a certificate, which Dosu does in an upgrade.
 - `--first-admin-email`: optional. The person who will be the installation's
   first admin, if you know who it is now. The first sign-in then opens to that
@@ -179,12 +177,7 @@ a firewall policy on egress, give the list to whoever runs your network:
   job won't open sign-in without an answer from it.
 - `api.openai.com` and `api.anthropic.com` (or the base URLs you'll use
   instead).
-- Google sign-in: `accounts.google.com`, `oauth2.googleapis.com`,
-  `www.googleapis.com`. Or, with another provider (step 5), the provider
-  itself, at the public `https` addresses its OpenID Connect configuration
-  names: your Okta domain for Okta, `login.microsoftonline.com` among them
-  for Microsoft Entra, the issuer's host for another provider. The auth
-  service and the job that gives it the provider both call it.
+- Allow HTTPS to the [selected identity provider](../../../../skills/dosu-byoc/references/sign-in.md#preflight).
 - Google's APIs, through Private Google Access.
 
 ## 4. Check the image
@@ -235,60 +228,11 @@ deploys the tag. The digest stays the same. Run the preflight with
 `--image-source` set to this repository, and repeat this for each release
 before Dosu upgrades to it.
 
-## 5. The sign-in OAuth client
+## 5. Configure sign-in
 
-People sign in to the installation with their company accounts, through one
-identity provider: Google Workspace, Okta, Microsoft Entra, or any other that
-speaks OpenID Connect. You create its OAuth client, so sign-in stays under
-your control. Whichever the provider, the client's redirect URI is
-`https://ADX_DOMAIN/auth/v1/callback`, exactly.
-
-- **Google Workspace.** In a Google Cloud project you own: Google Auth
-  Platform → Audience: user type **Internal** (only your Workspace can use
-  it). Then Clients → Create client: application type **Web application**,
-  name `Dosu`, with that URI as its authorized redirect URI. Send Dosu the
-  client ID.
-- **Okta.** In the Okta Admin Console, create an app integration with the
-  sign-in method **OIDC - OpenID Connect** and the application type **Web
-  Application**, put that URI under Sign-in redirect URIs, and assign the app
-  to the people who should use Dosu. Send Dosu your Okta domain, and the
-  client ID from the app's General tab.
-- **Microsoft Entra.** In the Microsoft Entra admin center, register an app
-  for a **single tenant**, add that URI as a redirect URI for the **Web**
-  platform, and create a client secret under Certificates & secrets. Send
-  Dosu the directory (tenant) ID and the application (client) ID from the
-  app's Overview. People need an email address in the directory: Microsoft
-  sends none for an account without one, and its sign-in is refused.
-- **Another OpenID Connect provider** (Keycloak, Ping, OneLogin, JumpCloud,
-  Auth0 and others). Create a client for a web application with that
-  redirect URI. Send Dosu the provider's issuer URL, the client's ID, and a
-  name for the sign-in button. Its ID tokens have to carry the `email`
-  claim.
-
-The auth service knows a person by their email address, whichever provider
-signs them in. So the provider is trusted for those addresses: connect one
-where only your company creates accounts.
-
-None of those is secret; the client's secret is. Google shows it on the
-client's page, Okta on the app's General tab, and Microsoft Entra shows the
-secret's Value once. Your operator keeps it for step 9 and nowhere else.
-
-With any provider but Google, the installation's auth service reads the
-provider's configuration itself, and only at a public `https` address: it
-refuses an issuer on a private network address (10.x, 172.16.x, 192.168.x) or
-without `https`. It, and a job Dosu's apply runs to give it the provider,
-reach the provider through the project's NAT (step 3).
-
-```text
-H4: sign-in OAuth client for Dosu
-
-Identity provider: (Google Workspace, Okta, Microsoft Entra, or OpenID Connect)
-Client ID:
-Okta domain, Microsoft Entra tenant ID, or issuer URL: (not with Google Workspace)
-Name on the sign-in button: (OpenID Connect only)
-Google Cloud project: (Google Workspace only)
-Redirect URI: https://ADX_DOMAIN/auth/v1/callback
-```
+Follow the [sign-in guide](../../../../skills/dosu-byoc/references/sign-in.md)
+at H1's tag. Use only the selected provider's instructions and send its H4.
+Keep any client secret for step 9. SAML has no client secret.
 
 ## 6. Apply the bootstrap
 
@@ -408,7 +352,8 @@ can't finish the certificate until this answers.
 ## 9. Fill the provided secrets
 
 H3 says Dosu's platform stack is up, so the secrets exist, and that Dosu has
-put the license key in `dosu-license-key`. Fill the sign-in client's secret from step 5 in Secret Manager.
+put the license key in `dosu-license-key`. Fill the selected client secret
+from step 5 in Secret Manager, if any.
 
 By default, leave model keys empty. An admin can connect models in the
 dashboard during onboarding or later in **Settings → Models**. Dosu encrypts
@@ -420,7 +365,8 @@ app stack is applied. Agree on which keys to provide, uncomment the matching
 lines below and list only those variable names in `ADX_MODEL_KEYS` for the
 preflight. For both keys use `ADX_MODEL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"`.
 Keep all values out of messages, transcripts and configuration files. Have
-your operator run these prompts in their own terminal.
+your operator uncomment only the applicable lines and run the prompts
+in their own terminal.
 
 ```bash
 P=PROJECT_ID
@@ -429,19 +375,21 @@ put() { printf '%s: ' "$1"; read -rs v; echo
         unset v; }
 # put dosu-openai-api-key
 # put dosu-anthropic-api-key
-put dosu-google-client-secret    # Google Workspace; with any other provider, instead:
-# put dosu-oidc-client-secret
+# put dosu-google-client-secret    # Google Workspace only
+# put dosu-oidc-client-secret      # OpenID Connect only
 ```
 
-The other client's secret stays empty: nothing reads it. So does
-`dosu-openai-embedding-api-key`, unless Dosu asks for a separate embedding
-key.
+Leave `dosu-openai-embedding-api-key` empty unless Dosu asks for a separate
+embedding key.
 
 Then check the required secrets, including the license, without reading any,
-and send the reply it prints:
+and send the reply it prints.
+
+For SAML, set `ADX_SIGN_IN=saml` in the command below. Use the
+[secret check settings](../../../../skills/dosu-byoc/references/sign-in.md#secret-check) for your provider.
 
 ```bash
-ADX_MODEL_KEYS="" ./cloudrun-preflight.sh secrets --project PROJECT_ID > h3-done.txt
+ADX_MODEL_KEYS="" ADX_SIGN_IN="" ./cloudrun-preflight.sh secrets --project PROJECT_ID > h3-done.txt
 ```
 
 Dosu applies the app stack once it has this.

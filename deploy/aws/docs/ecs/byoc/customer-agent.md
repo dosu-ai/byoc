@@ -9,8 +9,8 @@ deploy. Your side is small and stays in your hands: you create the role Dosu
 deploys through, the workloads' roles and the secrets. Dosu then deploys
 everything else through that role, and can't read your data or your secrets.
 
-This file is all you need: it doesn't assume you can see anything Dosu
-uses.
+Read this guide and its linked references from `dosu-ai/byoc` at the
+release tag in Dosu's kickoff. Resolve relative links from the guide’s directory.
 
 ## Handoffs
 
@@ -24,9 +24,9 @@ else. Don't go past a handoff you're waiting on.
 | | Direction | What | Your step |
 | --- | --- | --- | --- |
 | H1 | Dosu → you | Kickoff: release, image digest, Dosu's role ARN, your external ID | 1 |
-| H2 | you → Dosu | Environment report | 2–3 |
+| H2 | you → Dosu | Environment report | 2–4 |
 | H3 | Dosu → you | The license key is in place (Dosu writes it into your account; nothing for you to do) | after 8 |
-| H4 | you → Dosu | Your identity provider's OAuth client: its ID, and the provider | 5 |
+| H4 | you → Dosu | Sign-in provider and its non-secret settings | 5 |
 | H5 | you → Dosu | Bootstrap done, with its outputs | 8 |
 | H6 | Dosu → you | Name servers to delegate (only with DNS plan `delegate`) | 9 |
 | H7 | Dosu → you | Ready for the first admin | 10 |
@@ -42,9 +42,9 @@ are the record of this deployment on your side.
 ## Rules
 
 - **Secrets never pass through you or a message.** The
-  sign-in client's secret and any deployment-managed model keys go straight from your operator's
-  clipboard into Secrets Manager. Prepare the command; let your operator run
-  it in their own terminal, where it prompts for the value (step 7). Don't
+  operator puts sign-in and model secrets directly into Secrets Manager.
+  Prepare the command and let them run it in their own terminal, where it
+  prompts for the value (step 7). Don't
   echo a secret, write it to a file in a repository, or put it in a
   `*.tfvars` file or a message to Dosu.
 - **Never give Dosu credentials.** Dosu reaches the account only by assuming
@@ -52,8 +52,8 @@ are the record of this deployment on your side.
   access, that's a bug in the procedure: tell your operator and stop.
 - **Don't apply the platform or app stacks.** Those are Dosu's.
 - **Pin one release.** Use H1's release tag in every module `ref` below.
-- **Review every plan.** Run `tofu plan -out=…`, read what it creates, then
-  apply the saved plan.
+- **Review every plan.** For CloudFormation, review the change set. For
+  OpenTofu, run `tofu plan -out=…`, read it, then apply the saved plan.
 
 ## What your operator needs
 
@@ -62,13 +62,11 @@ are the record of this deployment on your side.
   scope a permission to the installation's resources by name (most of EC2, ECS
   and RDS), `dosu-manager`'s cover the account.
 - An IAM identity with admin on that account (not the root user).
-- OpenTofu 1.10 or later (or Terraform 1.11), the AWS CLI v2, `jq`,
-  `cosign` 3.x, `oras`, `dig`, `curl`.
+- The AWS CLI v2, `jq`, `cosign` 3.x, `oras`, `dig`, `curl`. Only the module
+  route requires OpenTofu 1.10 or later (or Terraform 1.11).
 - Access to the DNS for the installation's domain (unless you use a hostname
   of Dosu's, below), and admin access to the identity provider people will
-  sign in through, for its OAuth client (step 5): a Google Cloud project of
-  your Google Workspace, or Okta, Microsoft Entra or another OpenID Connect
-  provider.
+  sign in through, for its OAuth client or SAML application (step 5).
 - The person who will be the installation's first admin, with an account at
   that provider (with Google, in the Workspace that will use Dosu). If you
   know their email now, give it to the preflight (step 2) and they can sign in
@@ -96,9 +94,9 @@ check that the account Dosu named in H1 is this one.
 ## 2. Run the preflight
 
 One script checks everything the account needs, then prints H2, the
-environment report, ready to send. Get it at H1's tag (H1 says where), read
-it, and run it as the account's admin, in the region the installation will run
-in. It only reads; it changes nothing:
+environment report. Finalize it in step 4. Get the script at H1's tag,
+read it, and run it as the account admin in the installation region. This
+check is read-only.
 
 ```bash
 chmod +x ecs-preflight.sh
@@ -111,6 +109,7 @@ chmod +x ecs-preflight.sh
   > h2.txt
 ```
 
+- Include `--workspace-domains` only for Google Workspace.
 - `--dns`: `zone:ZONE_ID` if a Route 53 hosted zone in this account already
   holds the installation's domain or its parent (Dosu then writes the
   installation's records there), or `delegate` if Dosu should create a zone
@@ -139,8 +138,8 @@ chmod +x ecs-preflight.sh
 
 Each check prints `ok`, `warn` or `FAIL`; a failure prints the command that
 fixes it where there is one. Fix them and run it again until it ends without
-`FAIL` (step 3 says what each check is for). Then give `h2.txt` to your
-operator to send to Dosu. It holds IDs only.
+`FAIL` (step 3 says what each check is for). Wait for the verified ECR copy in
+step 4 before sending H2.
 
 ## 3. What the preflight checks
 
@@ -154,7 +153,7 @@ operator to send to Dosu. It holds IDs only.
 | Your VPC and two private subnets in different zones (`--vpc`) | The installation's tasks and RDS run in them, and reach out through your NAT or firewall. |
 | The zone holds the domain (`--dns zone:…`) | Dosu validates the certificate and points the domain there. |
 | The ECR repository (`--image-source` in your ECR) | The installation's tasks pull from it. |
-| Account-wide S3 Block Public Access (reported) | The bootstrap turns it on, unless you set `block_public_s3 = false` because your organization does already. |
+| Account-wide S3 Block Public Access (reported) | The module enables it by default. With CloudFormation, check the account setting yourself. |
 
 **With your own VPC**, the installation's tasks need outbound HTTPS to these,
 through your NAT or firewall. Give the list to whoever runs it. (In the VPC
@@ -164,12 +163,7 @@ Dosu makes, its own NAT gateway gives them that.)
   job won't open sign-in without an answer from it.
 - `api.openai.com` and `api.anthropic.com` (or the base URLs you'll use
   instead).
-- The identity provider people sign in through. Google:
-  `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`.
-  Okta, Microsoft Entra or another OpenID Connect provider: the hosts its
-  discovery document (`ISSUER/.well-known/openid-configuration`) names, such
-  as your Okta domain or `login.microsoftonline.com`. The auth service and
-  the sign-in job reach it, and only at its public https address.
+- Allow HTTPS to the [selected identity provider](../../../../skills/dosu-byoc/references/sign-in.md#preflight).
 - The image registry: this account's ECR, in the AWS list below. Only step
   4, wherever you run it, reaches Dosu's (`us-west-2`).
 - AWS in the region: STS, S3, Secrets Manager, RDS's API, ECS, ECR, CloudWatch
@@ -210,60 +204,21 @@ The repository's tags are immutable: if a copy stops partway, copy again
 to `$REG/dosu-adx@sha256:DIGEST`, which finishes the signature without
 rewriting the tag.
 
-The digest stays the same. Repeat this for each release before Dosu upgrades
-to it.
+Rerun step 2 with `--image-source $REG/dosu-adx` so H2 names the verified
+copy. After the checks pass, give the updated `h2.txt` to your operator to
+send to Dosu. Repeat the copy and signature checks before each upgrade.
 
-## 5. The identity provider's OAuth client
+## 5. Configure sign-in
 
-People sign in to the installation with their company accounts, through one
-identity provider: Google Workspace, Okta, Microsoft Entra, or any other that
-speaks OpenID Connect. You make its OAuth client, so sign-in stays under your
-control. Its redirect URI, for every provider, is
-`https://ADX_DOMAIN/auth/v1/callback`, exactly.
-
-- **Google Workspace.** In a Google Cloud project you own: Google Auth
-  Platform → Audience: user type **Internal** (only your Workspace can use
-  it). Then Clients → Create client: application type **Web application**,
-  name `Dosu`, with that authorized redirect URI. Send Dosu the client ID.
-- **Okta.** In the Okta Admin Console, create an app integration with the
-  sign-in method **OIDC - OpenID Connect** and the application type **Web
-  Application**, put that URI under Sign-in redirect URIs, and assign the app
-  to the people who should use Dosu. Send Dosu your Okta domain and the client
-  ID from the app's General tab.
-- **Microsoft Entra.** In the Microsoft Entra admin center, register an app
-  for a **single tenant**, add that URI as a redirect URI for the **Web**
-  platform, and create a client secret under Certificates & secrets. Send
-  Dosu the directory (tenant) ID and the application (client) ID from the
-  app's Overview. People need an email address in the directory: Microsoft
-  sends none for an account without one, and its sign-in is refused.
-- **Another OpenID Connect provider** (Keycloak, Ping, OneLogin, JumpCloud,
-  Auth0 and others). Create a client for a web application with that
-  redirect URI. Send Dosu the provider's issuer URL, the client's ID, and a
-  name for the sign-in button. Its ID tokens have to carry the `email`
-  claim. The auth service reads the provider's configuration itself, and
-  only at a public `https` address: it refuses an issuer on a private
-  network address (10.x, 172.16.x, 192.168.x) or without `https`.
-
-The auth service knows a person by their email address, whichever provider
-signs them in. So the provider is trusted for those addresses: connect one
-where only your company creates accounts.
-
-What you send Dosu isn't secret. The provider shows the client's secret
-when you make it (Microsoft shows the secret's Value once): your operator
-keeps it for step 7 and nowhere else.
-
-```text
-H4: identity provider for Dosu
-
-Provider: Google Workspace / Okta / Microsoft Entra / another OpenID Connect provider
-Client ID:
-Okta domain, directory (tenant) ID, or issuer URL: (not for Google)
-Sign-in button's name: (another OpenID Connect provider only)
-Google Cloud project: (Google only)
-Redirect URI: https://ADX_DOMAIN/auth/v1/callback
-```
+Follow the [sign-in guide](../../../../skills/dosu-byoc/references/sign-in.md)
+at H1's tag. Use only the selected provider's instructions and send its H4.
+Keep any client secret for step 7. SAML has no client secret.
 
 ## 6. Apply the bootstrap
+
+For CloudFormation follow the [AWS change set procedure](../../../cloudformation/README.md)
+at H1's tag, including administrator review before execution. Then go to step 7.
+The rest of this step covers the module route.
 
 One module, `dosu-aws-bootstrap`, makes everything on your side in one apply:
 
@@ -322,40 +277,23 @@ tofu plan -out=plan.out     # about 65 to add
 tofu apply plan.out         # a minute or two
 ```
 
-**If AWS changes in your account go through CloudFormation**, deploy it as a
-stack instead. The template, `deploy/aws/cloudformation/dosu-ecs-bootstrap.yaml`
-at H1's tag, is generated from `dosu-aws-bootstrap` and grants exactly the
-same. It's too big to send inline, so it goes through any S3 bucket you can
-write to (the console does that itself when you upload the file):
-
-```bash
-aws cloudformation deploy --stack-name dosu-bootstrap \
-  --template-file dosu-ecs-bootstrap.yaml --s3-bucket A_BUCKET_OF_YOURS \
-  --capabilities CAPABILITY_NAMED_IAM \
-  --parameter-overrides DosuRoleArn=… ExternalId=…
-```
-
-It uses AWS managed keys (for your own KMS key, use the module), and can't
-turn on S3 Block Public Access for the account: do that yourself if you
-want it (step 8 warns while it's off). In step 8, pass `--bootstrap-stack
-dosu-bootstrap` instead of `--bootstrap-dir`.
-
 ## 7. Fill the provided secrets
 
-Fill the sign-in client's secret from step 5 in Secrets Manager. Dosu adds
-the license key after H5.
+Fill the selected client secret from step 5 in Secrets Manager, if any.
+Dosu adds the license key after H5.
 
 By default, leave model keys empty. An admin can connect models in the
 dashboard during onboarding or later in **Settings → Models**. Dosu encrypts
 keys saved there. Sessions are captured immediately and wait for model setup
 before analysis.
 
-If you prefer to supply keys through the deployment, tell Dosu before the
+If you prefer to supply model keys through the deployment, tell Dosu before the
 app stack is applied. Agree on which keys to provide, uncomment the matching
 lines below and list only those variable names in `ADX_MODEL_KEYS` for the
 preflight. For both keys use `ADX_MODEL_KEYS="OPENAI_API_KEY ANTHROPIC_API_KEY"`.
 Keep all values out of messages, transcripts and configuration files. Have
-your operator run these prompts in their own terminal.
+your operator uncomment only the applicable lines, including the client
+secret for Google or OpenID Connect, and run them in their own terminal.
 
 ```bash
 put() { printf '%s: ' "$1"; read -rs v; echo
@@ -363,7 +301,8 @@ put() { printf '%s: ' "$1"; read -rs v; echo
         unset v; }
 # put dosu-openai-api-key
 # put dosu-anthropic-api-key
-put dosu-google-client-secret    # or, for any other provider: put dosu-oidc-client-secret
+# put dosu-google-client-secret    # Google Workspace only
+# put dosu-oidc-client-secret      # OpenID Connect only
 ```
 
 `dosu-openai-embedding-api-key` stays
@@ -374,17 +313,22 @@ empty unless Dosu asks for a separate embedding key.
 Run the preflight again, after the bootstrap. It checks:
 
 - that the bootstrap is for ECS, in this account and region;
-- that the secrets you fill have values (of the two sign-in clients'
-  secrets, one);
+- that the required secrets have values (SAML needs no client secret);
 - that Dosu may assume `dosu-manager` with the external ID;
 - whether S3 Block Public Access is on for the account.
 
 It also writes `dosu-bootstrap.json`, the bootstrap's outputs (ARNs and names
-only, no secret values), and prints H5:
+only, no secret values), and prints H5.
+
+For SAML, set `ADX_SIGN_IN=saml` in the command below. Use the
+[secret check settings](../../../../skills/dosu-byoc/references/sign-in.md#secret-check) for your provider.
 
 ```bash
-ADX_MODEL_KEYS="" ./ecs-preflight.sh after --region REGION --bootstrap-dir $W/bootstrap > h5.txt
+ADX_MODEL_KEYS="" ADX_SIGN_IN="" ./ecs-preflight.sh after --region REGION --bootstrap-dir $W/bootstrap > h5.txt
 ```
+
+For CloudFormation, replace `--bootstrap-dir $W/bootstrap` with `--bootstrap-stack dosu-bootstrap`.
+Use the model key names from step 7 if you supplied keys.
 
 Add one line to `h5.txt` for step 4, `Image signature: verified for
 sha256:…` and `Copied to REGISTRY/dosu-adx@sha256:…`, then
@@ -470,7 +414,7 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 - **Watch CloudTrail** for `dosu-manager` sessions: each names Dosu's
   operator as its source identity.
 - **Each release**: step 4 for the new digest, before Dosu upgrades.
-- **A new client secret, with a provider other than Google.** Put it in
+- **A new OpenID Connect client secret.** Put it in
   `dosu-oidc-client-secret` (step 7's `put`), then ask Dosu to run the
   sign-in job again: the auth service keeps the secret the job gave it, and
   an apply runs the job only for a new release or other sign-in settings.

@@ -4,21 +4,24 @@ Everything you need to run Dosu in your own cloud account (Bring Your Own
 Cloud). You apply these modules and scripts with your own credentials, so you
 stay in control of what Dosu can access.
 
-This repository matches **Dosu v0.47.0**. Dosu publishes it automatically
+This repository matches **Dosu v0.48.0**. Dosu publishes it automatically
 with each release, so please don't open pull requests here: any changes would
 be replaced by the next release. If something looks wrong or you need help,
 contact your Dosu team.
 
 ## Get started
 
-Pick the platform you run on. Each one has three pieces:
+Give your coding agent the [Dosu BYOC skill](deploy/skills/dosu-byoc/SKILL.md)
+from this release. Tell it your platform, preferred deployment tool and
+sign-in provider. For example:
 
-1. **A setup guide** written for you and your coding agent, which walks
-   through the deployment step by step.
-2. **One Terraform module** to apply. Its README spells out exactly what Dosu
-   may and may not do in your account or project.
-3. **A preflight script** that checks your environment before and after you
-   apply, and writes up the details to send back to Dosu.
+> Help me deploy Dosu on ECS with Fargate and CloudFormation.
+> Use AWS IAM Identity Center via SAML for SSO.
+
+> Help me deploy Dosu on our GKE cluster with Terraform and Okta via OIDC.
+
+The skill selects the guide below and the [sign-in instructions](deploy/skills/dosu-byoc/references/sign-in.md)
+for your provider. You can also follow those guides yourself.
 
 ### AWS: Amazon ECS
 
@@ -49,7 +52,7 @@ Runs Dosu in your existing GKE cluster.
   access) and [dosu-k8s-bootstrap](deploy/k8s/modules/dosu-k8s-bootstrap)
   (cluster access)
 - Preflight: [deploy/gcp/scripts/gke-preflight.sh](deploy/gcp/scripts/gke-preflight.sh)
-- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.47.0&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the GKE setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.48.0&cloudshell_workspace=deploy/gcp/cloudshell/gke&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/gke/tutorial.md))
 
 ### Google Cloud: Cloud Run
@@ -59,7 +62,7 @@ Runs Dosu on Cloud Run in your Google Cloud project.
 - Guide: [deploy/gcp/docs/cloudrun/byoc/customer-agent.md](deploy/gcp/docs/cloudrun/byoc/customer-agent.md)
 - Module: [dosu-gcp-bootstrap](deploy/gcp/modules/dosu-gcp-bootstrap)
 - Preflight: [deploy/gcp/scripts/cloudrun-preflight.sh](deploy/gcp/scripts/cloudrun-preflight.sh)
-- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.47.0&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
+- No local tools? [Open the Cloud Run setup in Cloud Shell](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/dosu-ai/byoc&cloudshell_git_branch=v0.48.0&cloudshell_workspace=deploy/gcp/cloudshell/cloudrun&cloudshell_tutorial=tutorial.md)
   ([tutorial](deploy/gcp/cloudshell/cloudrun/tutorial.md))
 
 ## Other ways to deploy
@@ -78,18 +81,18 @@ Reference the module for your platform at this release's tag:
 
 ```hcl
 # AWS: ECS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-aws-bootstrap?ref=v0.47.0"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-aws-bootstrap?ref=v0.48.0"
 # AWS: EKS
-source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-eks-customer?ref=v0.47.0"
+source = "github.com/dosu-ai/byoc//deploy/aws/modules/dosu-eks-customer?ref=v0.48.0"
 # Google Cloud: GKE
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gke-customer?ref=v0.47.0"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gke-customer?ref=v0.48.0"
 # Google Cloud: Cloud Run
-source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gcp-bootstrap?ref=v0.47.0"
+source = "github.com/dosu-ai/byoc//deploy/gcp/modules/dosu-gcp-bootstrap?ref=v0.48.0"
 ```
 
 ## Verify the image
 
-The Dosu image for this release is `ghcr.io/dosu-ai/dosu-adx:0.47.0`. It is
+The Dosu image for this release is `ghcr.io/dosu-ai/dosu-adx:0.48.0`. It is
 signed with cosign, so you can confirm it was built by Dosu's release
 workflow:
 

@@ -13,7 +13,7 @@ accounts where AWS changes go through CloudFormation. Each template is
   EKS access entry; the workloads' Pod Identity roles and associations;
   `dosu-secrets` (IRSA); the empty secrets; Dosu's state bucket.
 
-[generate.py](generate.py) writes both from the module itself. CI
+Dosu generates both from the module itself. CI
 generates them again on every change and fails if either differs, so they
 grant exactly what the module does. Don't edit them by hand.
 
@@ -22,14 +22,21 @@ installation keeps running. `PermissionsBoundaryArn` adds a boundary to every
 role. The secrets and the state bucket stay when the stack is deleted, as the
 module keeps them.
 
-## On ECS
+## Prepare a change set
+
+From `deploy/aws/cloudformation`, choose one command below in the target
+account and region. Substitute the role ARN and external ID from the
+kickoff. Include `PermissionsBoundaryArn`
+in the parameter overrides if required. Both commands stop before execution.
+
+### On ECS
 
 The template is over the 51,200 bytes CloudFormation takes inline, so it
 goes through an S3 bucket of yours, any you can write to (the console does
 this on its own when you upload the file):
 
 ```bash
-aws cloudformation deploy --stack-name dosu-bootstrap \
+aws cloudformation deploy --stack-name dosu-bootstrap --no-execute-changeset \
   --template-file dosu-ecs-bootstrap.yaml \
   --s3-bucket A_BUCKET_OF_YOURS \
   --capabilities CAPABILITY_NAMED_IAM \
@@ -38,13 +45,14 @@ aws cloudformation deploy --stack-name dosu-bootstrap \
     ExternalId=…
 ```
 
-Then `ecs-preflight.sh after --bootstrap-stack dosu-bootstrap` writes
-`dosu-bootstrap.json`, the file Dosu reads, from the stack's outputs.
+### On EKS
 
-## On EKS
+This template creates a manager access entry. Use the EKS customer module
+for pull mode. The OIDC provider ARN belongs to the cluster, independently
+of the sign-in provider people use.
 
 ```bash
-aws cloudformation deploy --stack-name dosu-bootstrap \
+aws cloudformation deploy --stack-name dosu-bootstrap --no-execute-changeset \
   --template-file dosu-eks-bootstrap.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
@@ -55,7 +63,27 @@ aws cloudformation deploy --stack-name dosu-bootstrap \
     Domain=dosu.example.com
 ```
 
-The cluster half, dosu-k8s-bootstrap, is below.
+## Review and execute
+
+Copy the change set ARN from the command output. Confirm it matches the
+expected account, region and stack. Inspect the parameters, IAM roles,
+trust policies and resource changes with the administrator. Review the template alongside the change
+set. If there are no changes, skip execution.
+
+```bash
+CHANGE_SET_ARN='PASTE_THE_CHANGE_SET_ARN'
+aws cloudformation describe-change-set --change-set-name "$CHANGE_SET_ARN"
+```
+
+Stop here until the administrator approves that exact change set. If the
+template or inputs change, prepare a new set and review it again.
+
+```bash
+aws cloudformation execute-change-set --change-set-name "$CHANGE_SET_ARN"
+```
+
+Wait for the stack to reach `CREATE_COMPLETE` or `UPDATE_COMPLETE` before
+using its outputs. On EKS also apply the cluster half below.
 
 ## Not covered
 
@@ -87,14 +115,15 @@ module "adx_k8s_bootstrap" {
   name                        = try(local.eks.name, "adx") # a stack from before the rename has no name
   namespace                   = local.eks.namespace
   manager_group               = local.eks.manager_group
+  image_repository            = "REGISTRY/dosu-adx" # H2, without tag or digest
   secrets_provider            = "external-secrets"
   secret_store_provider       = local.eks.secret_store_provider
   service_account_annotations = local.eks.service_account_annotations
-  eks_auto_mode_ingress_class = true # EKS Auto Mode only
+  # eks_auto_mode_ingress_class = true # enable only for EKS Auto Mode
 }
 ```
 
-Each `Bootstrap*` output is one of the module's outputs, as JSON, and is
-named in its description. `ecs-preflight.sh after --bootstrap-stack
-dosu-bootstrap` (or `eks-preflight.sh`) puts them together as
-`dosu-bootstrap.json`, the file Dosu reads.
+Each `Bootstrap*` output contains one module output as JSON. Return to
+steps 7 and 8 of the [ECS](../docs/ecs/byoc/customer-agent.md) or
+[EKS](../docs/eks/byoc/customer-agent.md) guide to fill secrets and generate
+`dosu-bootstrap.json` with `--bootstrap-stack dosu-bootstrap`.

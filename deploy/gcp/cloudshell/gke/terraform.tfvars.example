@@ -19,7 +19,7 @@ binauthz_policy = false
 # binauthz_policy    = true
 # binauthz_attestors = ["projects/…/attestors/…"] # H1
 
-# image_repository = "REGISTRY/dosu-adx" # only if you mirror the image
+image_repository = "REGISTRY/dosu-adx" # your verified copy from step 4, without tag or digest
 
 # A Shared VPC host project's subnets the cluster runs in (H2 warns if so).
 # shared_vpc_subnets = [{ project = "HOST_PROJECT", region = "us-central1", name = "SUBNET" }]

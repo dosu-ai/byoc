@@ -64,7 +64,9 @@ environment report (H2), if you haven't sent it already:
 cat h2.txt
 ```
 
-Fix any `FAIL` it prints and run it again.
+Fix any `FAIL` and rerun the check. Follow steps 2–4 of the GKE customer
+guide to include the sign-in host or Workspace domains, the verified copy
+(`--image-source`) and the push install mode in H2 before sending it.
 
 ## Fill in the settings
 
@@ -78,6 +80,7 @@ cloudshell edit terraform.tfvars
 
 - `project_id`, `region`, `cluster_name`, `cluster_location`: your cluster.
 - `dosu_service_account`: from H1.
+- `image_repository`: the same regional repository and image path as H2.
 - `node_service_account`: uncomment it with H2's node service account, so the
   nodes can pull Dosu's image.
 - `shared_vpc_subnets`: if H2 warned that the cluster is on a Shared VPC,
