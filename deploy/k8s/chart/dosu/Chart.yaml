@@ -3,8 +3,8 @@ name: dosu
 description: Dosu in your own Kubernetes cluster. Apply dosu-k8s-bootstrap first.
 type: application
 # The release workflow sets both to the Dosu version it publishes.
-version: 0.51.0
-appVersion: 0.51.0
+version: 0.52.0
+appVersion: 0.52.0
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/dosu-ai/dosu-adx
 sources:

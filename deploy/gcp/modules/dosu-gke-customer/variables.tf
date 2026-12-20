@@ -9,12 +9,12 @@ variable "region" {
 }
 
 variable "dosu_service_account" {
-  description = "Dosu's control-plane service account. It may mint tokens for adx-manager and nothing else. Dosu gives you this value."
+  description = "Dosu's control-plane service account. It may mint tokens for dosu-manager and nothing else. Dosu gives you this value."
   type        = string
 }
 
 variable "dosu_access" {
-  description = "Whether Dosu can act as adx-manager. Set to false and apply to revoke Dosu's access; the installation keeps running."
+  description = "Whether Dosu can act as dosu-manager. Set to false and apply to revoke Dosu's access; the installation keeps running."
   type        = bool
   default     = true
 }
@@ -42,7 +42,7 @@ variable "namespace" {
 }
 
 variable "pull_mode" {
-  description = "Your own Argo CD or Flux installs the Dosu Helm chart. When true, adx-manager gets no cluster viewer IAM role and no Kubernetes Role/RoleBinding in the cluster."
+  description = "Your own Argo CD or Flux installs the Dosu Helm chart. When true, dosu-manager gets no cluster viewer IAM role and no Kubernetes Role/RoleBinding in the cluster."
   type        = bool
   default     = false
 }
@@ -84,7 +84,7 @@ variable "admission_mode" {
 }
 
 variable "shared_vpc_subnets" {
-  description = "Subnets of a Shared VPC host project the cluster runs in, if any: adx-manager gets roles/compute.networkUser on these only."
+  description = "Subnets of a Shared VPC host project the cluster runs in, if any: dosu-manager gets roles/compute.networkUser on these only."
   type = list(object({
     project = string
     region  = string
@@ -118,7 +118,7 @@ variable "labels" {
 }
 
 variable "support_window_expires" {
-  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read the installation's containers' logs, through a log view that holds only theirs, until then. Null keeps it closed; it closes by itself at that time. See dosu-gcp-bootstrap's support.tf."
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: dosu-manager may read the installation's containers' logs, through a log view that holds only theirs, until then. Null keeps it closed; it closes by itself at that time. See dosu-gcp-bootstrap's support.tf."
   type        = string
   default     = null
 }

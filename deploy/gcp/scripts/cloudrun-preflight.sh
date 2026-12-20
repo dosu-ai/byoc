@@ -137,7 +137,20 @@ H3 done: the secrets have values
 
 Project: $project
 Secrets with a value: ${set_list%; }
+Model keys the installation reads (ADX_MODEL_KEYS): $(model_keys_report)
 EOF
+}
+
+# The model keys the installation reads, for H3 done: Dosu sets the app's
+# llm.api_keys to match, since services that mount an empty secret don't start.
+model_keys_report() {
+  local keys
+  keys=$(xargs <<< "${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY}")
+  if [[ -z $keys ]]; then
+    echo 'none (models connected in the dashboard): app.llm = { api_keys = [] }'
+  else
+    echo "$keys"
+  fi
 }
 
 after() {

@@ -95,7 +95,7 @@ resource "google_project_iam_member" "node_image_reader" {
 
 # Lets dosu-manager read the cluster's endpoint and CA (container.clusters.get
 # and list), which the app stack's Helm provider needs. A predefined role,
-# not adxManager: no container.* permission may go in that (guardrails.tf). It grants nothing in
+# not dosuManager: no container.* permission may go in that (guardrails.tf). It grants nothing in
 # the cluster: GKE checks dosu-k8s-bootstrap's Role for that. Not in pull mode,
 # where dosu-manager never reaches the cluster.
 resource "google_project_iam_member" "manager_cluster_viewer" {

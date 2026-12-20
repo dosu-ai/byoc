@@ -25,7 +25,7 @@ variable "region" {
 }
 
 variable "dosu_service_account" {
-  description = "Dosu's control-plane service account. It gets roles/iam.serviceAccountTokenCreator on adx-manager and nothing else. Dosu gives you this value."
+  description = "Dosu's control-plane service account. It gets roles/iam.serviceAccountTokenCreator on dosu-manager and nothing else. Dosu gives you this value."
   type        = string
 
   validation {
@@ -35,7 +35,7 @@ variable "dosu_service_account" {
 }
 
 variable "dosu_access" {
-  description = "Whether Dosu can act as adx-manager. Set to false and apply to revoke Dosu's access; set back to true to restore it. Everything else stays in place either way."
+  description = "Whether Dosu can act as dosu-manager. Set to false and apply to revoke Dosu's access; set back to true to restore it. Everything else stays in place either way."
   type        = bool
   default     = true
 }
@@ -61,7 +61,7 @@ variable "gke" {
     project's, or a Shared VPC host's).
     - cluster_location: its region or zone.
     - namespace: the installation's namespace (dosu-k8s-bootstrap's). Null: name.
-    - pull_mode: your own Argo CD or Flux installs the chart, and adx-manager
+    - pull_mode: your own Argo CD or Flux installs the chart, and dosu-manager
       gets no access to the cluster.
     - node_service_account: the service account the cluster's nodes run as.
       It gets roles/artifactregistry.reader on this project, so the nodes
@@ -144,7 +144,7 @@ variable "invoker_access" {
 }
 
 variable "shared_vpc_subnets" {
-  description = "Subnets of a Shared VPC host project Dosu runs in, if any. adx-manager and the Cloud Run service agent get roles/compute.networkUser on these subnets only. Empty when the installation has its own VPC."
+  description = "Subnets of a Shared VPC host project Dosu runs in, if any. dosu-manager and the Cloud Run service agent get roles/compute.networkUser on these subnets only. Empty when the installation has its own VPC."
   type = list(object({
     project = string
     region  = string
@@ -201,7 +201,7 @@ variable "vertex_ai_access" {
 }
 
 variable "support_window_expires" {
-  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: adx-manager may read the installation's workloads' logs, through a log view on the _Default bucket that holds only theirs (roles/logging.viewAccessor on it), until then, and nothing else changes. Null keeps it closed. It closes by itself at that time; set it back to null and apply to close it early."
+  description = "Open a support window until this time, as an RFC 3339 timestamp such as \"2026-12-12T17:00:00Z\", at most 7 days ahead: dosu-manager may read the installation's workloads' logs, through a log view on the _Default bucket that holds only theirs (roles/logging.viewAccessor on it), until then, and nothing else changes. Null keeps it closed. It closes by itself at that time; set it back to null and apply to close it early."
   type        = string
   default     = null
 

@@ -327,6 +327,11 @@ For SAML, set `ADX_SIGN_IN=saml` in the command below. Use the
 ADX_MODEL_KEYS="" ADX_SIGN_IN="" ./ecs-preflight.sh after --region REGION --bootstrap-dir $W/bootstrap > h5.txt
 ```
 
+Keep `ADX_MODEL_KEYS` to the keys you filled, or empty, as above, for none:
+leaving the variable out means both OpenAI and Anthropic. The reply's
+"Model keys" line names them, and Dosu deploys the installation to read
+exactly those: one it reads but you left empty stops it from starting.
+
 For CloudFormation, replace `--bootstrap-dir $W/bootstrap` with `--bootstrap-stack dosu-bootstrap`.
 Use the model key names from step 7 if you supplied keys.
 

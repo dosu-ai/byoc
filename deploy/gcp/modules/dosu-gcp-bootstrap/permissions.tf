@@ -1,4 +1,4 @@
-# The permissions of the adxManager custom role: what Dosu can do in this
+# The permissions of the dosuManager custom role: what Dosu can do in this
 # project when it acts as dosu-manager.
 #
 # Every permission is one the installation's base and runtime modules use. What the role

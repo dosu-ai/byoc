@@ -496,6 +496,11 @@ For SAML, set `ADX_SIGN_IN=saml` in the command below. Use the
 ADX_MODEL_KEYS="" ADX_SIGN_IN="" ./gke-preflight.sh secrets --project PROJECT_ID --cluster CLUSTER_NAME --location LOCATION > h3-done.txt
 ```
 
+Keep `ADX_MODEL_KEYS` to the keys you filled, or empty, as above, for none:
+leaving the variable out means both OpenAI and Anthropic. The reply's
+"Model keys" line names them, and Dosu deploys the installation to read
+exactly those: one it reads but you left empty stops it from starting.
+
 Give your operator `h3-done.txt` to send. In push mode Dosu installs the
 release next, and sends H7 when it's up. In pull mode, HP comes next (step
 9a).

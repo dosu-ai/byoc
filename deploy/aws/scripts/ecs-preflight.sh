@@ -158,7 +158,17 @@ manager_role_arn: $role
 state_bucket: $(jq -r .state_bucket <<< "$out")
 KMS key: $(jq -r '.kms_key_arn // "AWS managed keys"' <<< "$out")
 Provided secrets set: ${set_list%; }
+Model keys the installation reads (ADX_MODEL_KEYS): $(model_keys_report)
 EOF
+}
+
+# The model keys the installation reads, for Dosu: it sets the app's
+# llm.api_keys to match, since a workload that reads an empty secret doesn't
+# start. Empty (models connected in the dashboard, or Bedrock/Vertex AI): [].
+model_keys_report() {
+  local keys
+  keys=$(xargs <<< "${ADX_MODEL_KEYS-OPENAI_API_KEY ANTHROPIC_API_KEY}")
+  if [[ -z $keys ]]; then echo 'none: app.llm.api_keys = []'; else echo "$keys"; fi
 }
 
 if [[ $mode == after ]]; then

@@ -152,6 +152,13 @@ Fix them and run it again until it ends without `FAIL` (step 3 says what
 each check is for). Then give `h2.txt` to your operator to send to Dosu. It
 holds IDs and names only.
 
+Its "Applied by" line is the account you're signed in as: run it as whoever
+will apply the bootstrap in step 6. Dosu lets that account read its
+Binary Authorization attestor, which the bootstrap's policy names, and
+replies "H2 received: … may read our attestor". Don't apply the bootstrap
+before that reply: Google refuses to set a policy naming an attestor the
+person setting it can't see.
+
 ## 3. What the preflight checks
 
 | Requirement | Why |
@@ -235,6 +242,9 @@ at H1's tag. Use only the selected provider's instructions and send its H4.
 Keep any client secret for step 9. SAML has no client secret.
 
 ## 6. Apply the bootstrap
+
+Wait for Dosu's reply to H2 (step 2): the account that applies this must be
+able to read Dosu's attestor first.
 
 One module, `dosu-gcp-bootstrap`, makes everything on your side in one apply:
 
@@ -392,6 +402,12 @@ For SAML, set `ADX_SIGN_IN=saml` in the command below. Use the
 ADX_MODEL_KEYS="" ADX_SIGN_IN="" ./cloudrun-preflight.sh secrets --project PROJECT_ID > h3-done.txt
 ```
 
+Set `ADX_MODEL_KEYS` to the keys you filled, or leave it empty, as above,
+for none. Leaving the variable out altogether means both OpenAI and
+Anthropic keys. The reply's last line names them, and Dosu deploys the
+installation to read exactly those: a key it reads but you left empty
+stops the services from starting.
+
 Dosu applies the app stack once it has this.
 
 ## 10. Make the first admin
@@ -473,6 +489,7 @@ H9, from Dosu, closes the deployment: Dosu's own checks passed.
 | Symptom | Cause and fix |
 | --- | --- |
 | The bootstrap's apply: "not in permitted organization" | Domain restricted sharing: allow Dosu's customer ID (H1) for the project, then apply again. |
+| The bootstrap's apply: `403` on `binaryauthorization.attestors.list` (or `get`), setting the Binary Authorization policy | The account applying it can't read Dosu's attestor: Dosu hasn't granted it yet, or granted another (its reply to H2 names which). Ask Dosu to grant this account, then apply again. |
 | The bootstrap's apply: "The orgpolicy.googleapis.com API requires a quota project" | `export GOOGLE_CLOUD_QUOTA_PROJECT=PROJECT_ID`, or `gcloud auth application-default set-quota-project PROJECT_ID`. |
 | The bootstrap's apply: `dosuManager` "already exists" or "deleted" | GCP keeps a deleted custom role's ID for up to 37 days: `gcloud iam roles undelete dosuManager --project=PROJECT_ID`, then apply. |
 | `cloudrun-preflight.sh secrets`: `dosu-license-key has no value` | Dosu hasn't written it yet (H3). Ask Dosu. |

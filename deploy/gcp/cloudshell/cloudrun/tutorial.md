@@ -70,7 +70,8 @@ cat h2.txt
 Replace `ADX_DOMAIN`, and add the options your guide lists (`--dns`,
 `--dosu-customer-id`, `--first-admin-email`, `--workspace-domains`, …).
 Fix every `FAIL` and run it again. Note H2's **Invoker access**: the next
-step needs it.
+step needs it. Send H2, and wait for Dosu's reply that the account you're
+signed in as may read its attestor before you apply.
 
 ## Fill in the settings
 
@@ -111,7 +112,10 @@ tofu apply plan.out
 
 A minute or two. If it stops at "not in permitted organization", your
 organization's domain restricted sharing must allow Dosu's customer ID (H1)
-first. If an org policy step says the API "requires a quota project", run
+first. If setting the Binary Authorization policy fails with `403` on
+`binaryauthorization.attestors.list`, Dosu hasn't let this account read its
+attestor yet: ask, then apply again. If an org policy step says the API
+"requires a quota project", run
 the `export GOOGLE_CLOUD_QUOTA_PROJECT` line from the first step and apply
 again.
 

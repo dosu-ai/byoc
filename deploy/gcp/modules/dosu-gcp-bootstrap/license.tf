@@ -1,7 +1,7 @@
 # Dosu puts the license key it issues straight into dosu-license-key, so the
 # key never passes through you. dosu-manager may add versions to that one
 # secret, and read none: Dosu knows the key anyway, so writing it can only
-# break the installation, not reveal anything. Not in adxManager, which
+# break the installation, not reveal anything. Not in dosuManager, which
 # withholds secretmanager.versions.add (guardrails.tf), but this predefined
 # role on the project, under a condition that names the secret exactly.
 #

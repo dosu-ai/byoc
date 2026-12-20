@@ -10,7 +10,7 @@
 # _Required bucket's Admin Activity logs, Data Access logs), and no other
 # workload's. Logs only. The window adds nothing in the cluster
 # (dosu-k8s-bootstrap's Role doesn't change, and exec stays refused) and no
-# data: no bucket object, secret value or database. Not in adxManager, which
+# data: no bucket object, secret value or database. Not in dosuManager, which
 # withholds logging.logEntries.* (guardrails.tf), but roles/logging.viewAccessor
 # under a condition that names the view and the time.
 #
