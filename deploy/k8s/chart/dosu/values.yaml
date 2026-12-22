@@ -156,6 +156,11 @@ seshi:
   # on GCS; empty for none (seshi warns).
   sqlStorage: ""
   sqlWorkers: 2
+  # capture.rebuilds: "manual" rebuilds stored sessions after a seshi upgrade
+  # only once an admin starts it (seshi admin rebuilds start), so an upgrade
+  # doesn't send every stored session through review at once. "automatic" is
+  # seshi's own default; empty leaves it to seshi.extraToml.
+  rebuilds: manual
   # More TOML, appended to the config.
   extraToml: ""
 

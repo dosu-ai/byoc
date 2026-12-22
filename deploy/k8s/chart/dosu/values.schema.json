@@ -269,6 +269,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "rebuilds": {
+          "type": "string",
+          "enum": ["", "automatic", "manual"]
+        },
         "extraToml": {
           "type": "string"
         }

@@ -292,6 +292,12 @@ http://{{ .Values.name }}-auth.{{ .Release.Namespace }}.svc:9999
   value: /etc/adx/seshi/seshi.toml
 - name: ADX_SESHI_KEY_FILE
   value: {{ include "adx.seshiKeyFile" . }}
+{{- with .Values.seshi.rebuilds }}
+{{- /* capture.rebuilds as a variable, not TOML: a [capture] table here would
+clash with one in seshi.extraToml. */}}
+- name: SESHI_CAPTURE__REBUILDS
+  value: {{ . | quote }}
+{{- end }}
 {{- if .Values.seshi.staticKeys.enabled }}
 {{ include "adx.secretEnv" (dict "name" .Values.seshi.staticKeys.accessKeyIdKey "secret" (include "adx.secret" .)) }}
 {{ include "adx.secretEnv" (dict "name" .Values.seshi.staticKeys.secretAccessKeyKey "secret" (include "adx.secret" .)) }}
